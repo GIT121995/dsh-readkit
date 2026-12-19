@@ -1,0 +1,11 @@
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+*.tgz
+
+# 个人书库与渲染产物
+/readkit/library/
+/readkit/pages/
+/readkit/palace/
+/readkit/.imports/

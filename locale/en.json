@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Readkit reading tools",
+    "description": "Turns local books into searchable chapters and supports Feynman-style reading. The readkit tool imports a PDF, EPUB, DOCX, TXT, Markdown, HTML, MOBI, AZW3 or FB2 file, splits it into chapter files, searches the full text for a term, prints one chapter, tracks reading progress and drafts an explanation; readkit_pages renders scanned PDF pages to images so the model reads them directly instead of running OCR. A Reading library panel in the right sidebar can add local books directly (upload and ingest), shows the shelf, chapter progress, chapter text and previous/next chapter navigation without spending model context, and can open a new conversation that asks AI to help read the current chapter. Requires Python 3 and a local readkit checkout, whose directory is set by the root config value."
+  }
+}

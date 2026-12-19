@@ -1,0 +1,835 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+readkit —— 多格式书籍提取 / 切章 / 检索工具
+
+    python readkit.py ingest <文件> [--out library] [--min-chars 800]
+    python readkit.py toc    <书目录>
+    python readkit.py stat   <书目录>
+    python readkit.py search <书目录> "正则" [-C 2] [--max 40]
+    python readkit.py show   <书目录> <章节号|标题片段> [--head 4000]
+    python readkit.py init   <书目录>
+
+支持 pdf / epub / docx / txt / md / html / mobi / azw3 / fb2
+输出结构：
+    library/<书名>/
+        00_meta.json
+        chapters/01_标题.md
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import unicodedata
+import zipfile
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+# ---------------------------------------------------------------- 模式
+
+ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff\u00ad"), None)
+SENT_END = "。！？；：”’」』）〕】…—.?!:;)]}"
+
+# 强标题：几乎可以确定是章节标题
+STRONG_MARK = re.compile(
+    r"^\s*(?:"
+    r"第[一二三四五六七八九十百千零〇两0-9]{1,6}[章节回篇卷部集]"
+    r"|(?:Chapter|CHAPTER|Part|PART)\s*[0-9IVXLC]+"
+    r"|#{1,4}\s"
+    r"|(?:序章|序言|前言|引言|导言|楔子|后记|附录|结语|尾声|跋|目录|参考文献|致谢)"
+    r")"
+)
+# 弱标题：有序号但更可能是列表项，需额外条件才当章节
+WEAK_MARK = re.compile(r"^\s*(?:[0-9]{1,2}[、.．]\s*|[（(][0-9一二三四五六七八九十]{1,2}[)）]\s*)\S")
+
+PDF_LIKE = {".pdf", ".txt", ".md", ".markdown", ".mobi", ".azw3", ".fb2"}
+JUNK_TITLE = {"", "未知", "无标题", "未命名", "untitled", "unknown", "untitled document"}
+
+
+# ---------------------------------------------------------------- 文本清洗
+
+def clean_text(s: str) -> str:
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    s = s.translate(ZERO_WIDTH)
+    s = unicodedata.normalize("NFC", s)
+    s = s.replace("\u3000", " ").replace("\xa0", " ")
+    s = re.sub(r"[ \t]+\n", "\n", s)
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    return s.strip()
+
+
+def merge_lines(text: str, cjk: bool = True) -> str:
+    """把 PDF / TXT 里被硬换行切断的句子接回来（按空行分块）。"""
+    blocks = re.split(r"\n\s*\n", text)
+    out = []
+    for b in blocks:
+        lines = [ln.strip() for ln in b.split("\n") if ln.strip()]
+        if not lines:
+            continue
+        joined = lines[0]
+        for nxt in lines[1:]:
+            if joined and joined[-1] in SENT_END:
+                joined += "\n" + nxt
+            elif STRONG_MARK.match(nxt) or WEAK_MARK.match(nxt):
+                joined += "\n" + nxt
+            else:
+                joined += ("" if cjk else " ") + nxt
+        out.append(joined)
+    return "\n\n".join(out)
+
+
+def strip_running_heads(pages: list[str], ratio: float = 0.35) -> list[str]:
+    """去掉 PDF 每页重复出现的页眉 / 页脚 / 页码。"""
+    if len(pages) < 8:
+        return pages
+    from collections import Counter
+
+    cand: Counter = Counter()
+    for p in pages:
+        lines = [ln.strip() for ln in p.split("\n") if ln.strip()]
+        for ln in lines[:2] + lines[-2:]:
+            if 0 < len(ln) <= 40:
+                cand[ln] += 1
+    drop = {ln for ln, c in cand.items() if c / len(pages) >= ratio}
+    if not drop:
+        return pages
+    return [
+        "\n".join(ln for ln in p.split("\n") if ln.strip() not in drop) for p in pages
+    ]
+
+
+# ---------------------------------------------------------------- 提取器
+
+def extract_pdf(path: Path) -> tuple[str, dict]:
+    import pymupdf
+
+    doc = pymupdf.open(path)
+    pages, empty = [], 0
+    for page in doc:
+        t = page.get_text("text")
+        if len(t.strip()) < 20:
+            empty += 1
+        pages.append(t)
+    total = len(pages)
+    chars = sum(len(p) for p in pages)
+    info = {
+        "extractor": "pymupdf",
+        "pages": total,
+        "chars_per_page": round(chars / max(total, 1), 1),
+        "empty_pages": empty,
+        "scanned": (empty / max(total, 1) > 0.5) or (chars / max(total, 1) < 80),
+    }
+    pages = strip_running_heads(pages)
+    text = "\n\n".join(pages)
+    text = re.sub(r"(?m)^\s*\d{1,4}\s*$", "", text)  # 孤立页码
+    return text, info
+
+
+def _html_to_text(soup) -> str:
+    """把 HTML 转成"每个块元素一段"的纯文本，先抹平源码里的换行。"""
+    for s in soup.find_all(string=True):
+        s.replace_with(re.sub(r"\s+", " ", s))
+    body = soup.body or soup
+    txt = body.get_text("\n")
+    txt = re.sub(r"[ \t]+", " ", txt)
+    lines = [ln.strip() for ln in txt.split("\n") if ln.strip()]
+    return "\n\n".join(lines)
+
+
+def extract_epub(path: Path) -> tuple[str, dict]:
+    """直接解析 EPUB 的 spine，保住原始章节边界。"""
+    from bs4 import BeautifulSoup
+
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        container = z.read("META-INF/container.xml").decode("utf-8", "ignore")
+        m = re.search(r'full-path="([^"]+)"', container)
+        opf_path = m.group(1) if m else next(n for n in names if n.endswith(".opf"))
+        opf = BeautifulSoup(z.read(opf_path).decode("utf-8", "ignore"), "xml")
+        base = opf_path.rsplit("/", 1)[0] + "/" if "/" in opf_path else ""
+
+        manifest = {
+            it.get("id"): (it.get("href"), it.get("media-type", ""))
+            for it in opf.find_all("item")
+        }
+        spine = [r.get("idref") for r in opf.find_all("itemref")] or list(manifest)
+
+        parts, skipped = [], 0
+        for idref in spine:
+            href, mtype = manifest.get(idref, (None, ""))
+            if not href or "html" not in mtype:
+                skipped += 1
+                continue
+            full = (base + href).replace("//", "/")
+            try:
+                raw = z.read(full)
+            except KeyError:
+                continue
+            soup = BeautifulSoup(raw.decode("utf-8", "ignore"), "html.parser")
+            for tag in soup(["script", "style", "nav"]):
+                tag.decompose()
+            title = (soup.title.string or "").strip() if soup.title else ""
+            h = soup.find(re.compile(r"^h[1-3]$"))
+            if h:
+                title = h.get_text(" ", strip=True) or title
+            if title.strip().lower() in JUNK_TITLE:
+                title = ""
+            txt = _html_to_text(soup)
+            if title:
+                txt = "\n".join(ln for ln in txt.split("\n") if ln.strip() != title)
+            if len(txt) < 120:
+                skipped += 1
+                continue
+            if title and not txt.startswith(title):
+                parts.append(f"# {title}\n\n{txt}")
+            else:
+                parts.append(txt)
+
+    return "\n\n".join(parts), {"extractor": "epub-spine", "spine_items": len(spine), "kept": len(parts)}
+
+
+def extract_docx(path: Path) -> tuple[str, dict]:
+    """段落 + 表格 + 文本框都要拿到，很多 DOCX 正文在表格里。"""
+    import docx
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    d = docx.Document(str(path))
+    blocks: list[str] = []
+    heads = 0
+
+    def heading_level(p) -> int:
+        style = (p.style.name or "").lower()
+        if style.startswith("heading") or style.startswith("标题"):
+            lvl = re.sub(r"\D", "", style)
+            return min(int(lvl or 1), 4)
+        return 0
+
+    def emit_para(p):
+        nonlocal heads
+        t = p.text.strip()
+        if not t:
+            return
+        lvl = heading_level(p)
+        if lvl:
+            heads += 1
+            blocks.append("#" * lvl + " " + t)
+        else:
+            blocks.append(t)
+
+    def emit_table(tb):
+        rows = []
+        for row in tb.rows:
+            cells = [c.text.strip().replace("\n", " ") for c in row.cells]
+            dedup = []
+            for c in cells:
+                if not dedup or dedup[-1] != c:
+                    dedup.append(c)
+            if any(dedup):
+                rows.append(" | ".join(dedup))
+        if rows:
+            blocks.append("\n".join(rows))
+
+    try:
+        for item in d.iter_inner_content():
+            if isinstance(item, Paragraph):
+                emit_para(item)
+            elif isinstance(item, Table):
+                emit_table(item)
+    except AttributeError:  # python-docx 太老
+        for p in d.paragraphs:
+            emit_para(p)
+        for tb in d.tables:
+            emit_table(tb)
+
+    text = "\n\n".join(blocks)
+    extractor = "python-docx"
+
+    # 兜底：文本框 / 艺术字 / SmartArt 不在上面的 API 里，直接扫 XML
+    if len(text) < 500:
+        import html as html_mod
+
+        alt = []
+        for para in re.findall(r"<w:p[ >].*?</w:p>", d.element.xml, re.S):
+            frag = "".join(re.findall(r"<w:t[^>]*>(.*?)</w:t>", para, re.S))
+            frag = html_mod.unescape(frag).strip()
+            if frag:
+                alt.append(frag)
+        if len("\n".join(alt)) > len(text):
+            text = "\n\n".join(alt)
+            extractor = "python-docx+xml"
+
+    return text, {"extractor": extractor, "headings": heads}
+
+
+def extract_html(path: Path) -> tuple[str, dict]:
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(path.read_text(encoding="utf-8", errors="ignore"), "html.parser")
+    for tag in soup(["script", "style", "nav", "footer"]):
+        tag.decompose()
+    return _html_to_text(soup), {"extractor": "bs4"}
+
+
+def extract_plain(path: Path) -> tuple[str, dict]:
+    for enc in ("utf-8-sig", "utf-8", "gb18030", "big5"):
+        try:
+            return path.read_text(encoding=enc), {"extractor": f"text/{enc}"}
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return path.read_bytes().decode("utf-8", "ignore"), {"extractor": "text/ignore"}
+
+
+def extract_other(path: Path) -> tuple[str, dict]:
+    import pymupdf
+
+    doc = pymupdf.open(path)
+    pages = [p.get_text("text") for p in doc]
+    return "\n\n".join(pages), {"extractor": "pymupdf-fallback", "pages": len(pages)}
+
+
+EXTRACTORS = {
+    ".pdf": extract_pdf,
+    ".epub": extract_epub,
+    ".docx": extract_docx,
+    ".html": extract_html,
+    ".htm": extract_html,
+    ".xhtml": extract_html,
+    ".txt": extract_plain,
+    ".md": extract_plain,
+    ".markdown": extract_plain,
+    ".mobi": extract_other,
+    ".azw3": extract_other,
+    ".fb2": extract_other,
+}
+
+
+# ---------------------------------------------------------------- 扫描版：渲染成图
+
+PAGE_DIR = Path(__file__).resolve().parent / "pages"
+
+
+def _parse_pages(spec: str, total: int) -> list[int]:
+    """'1-5,9' -> [0,1,2,3,4,8]（0 基）"""
+    if not spec:
+        return list(range(total))
+    out: list[int] = []
+    for part in spec.split(","):
+        part = part.strip()
+        if "-" in part:
+            a, b = part.split("-", 1)
+            out.extend(range(int(a) - 1, min(int(b), total)))
+        elif part:
+            out.append(int(part) - 1)
+    return [p for p in out if 0 <= p < total]
+
+
+def render_pdf(path: Path, pages: str = "", long_side: int = 2400,
+               out: str = "", crop: int = 1) -> list[Path]:
+    """把扫描页渲染成 PNG，交给多模态模型直接读——不做 OCR。"""
+    import pymupdf
+
+    doc = pymupdf.open(path)
+    total = doc.page_count
+    todo = _parse_pages(pages, total)
+    outdir = Path(out) if out else PAGE_DIR / safe_name(path.stem)
+    outdir.mkdir(parents=True, exist_ok=True)
+
+    made: list[Path] = []
+    for i in todo:
+        page = doc[i]
+        scale = max(page.rect.width, page.rect.height) or 1.0
+        zoom = min(6.0, max(1.0, long_side / scale))
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom))
+        f = outdir / f"p{i + 1:03d}.png"
+        pix.save(str(f))
+        made.append(f)
+        print(f"  第 {i + 1:>3} 页 -> {f}  {pix.width}x{pix.height}  "
+              f"{f.stat().st_size / 1048576:.2f} MB")
+    return made
+
+
+def cmd_render(args):
+    path = Path(args.file).expanduser()
+    if not path.exists():
+        sys.exit(f"文件不存在：{path}")
+    made = render_pdf(path, pages=args.pages, long_side=args.long_side, out=args.out)
+    if not made:
+        sys.exit("没有渲染出任何页，检查 --pages")
+    d = made[0].parent
+    print(f"\n✅ {len(made)} 页 -> {d}")
+    print("   下一步：让模型直接读这些图（不用 OCR），转写成 md 后 ingest")
+
+
+# ---------------------------------------------------------------- 切章
+
+def _isolate_headings(text: str) -> str:
+    """把可能和正文粘在一起的标题行独立成段。"""
+    out = []
+    for ln in text.split("\n"):
+        lead = ln.strip()
+        if lead and len(lead) <= 60 and (STRONG_MARK.match(lead) or WEAK_MARK.match(lead)):
+            out.extend(["", lead, ""])
+        else:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def split_chapters(text: str, min_chars: int = 800, max_chars: int = 60_000):
+    """按标题切章；不够可靠就按长度切；过大的章再切分。"""
+    text = _isolate_headings(text)
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+    if not blocks:
+        return []
+
+    def is_head(b: str, strong_only: bool) -> bool:
+        return "\n" not in b and len(b) <= 60 and bool(
+            STRONG_MARK.match(b) or (not strong_only and WEAK_MARK.match(b))
+        )
+
+    strong = [i for i, b in enumerate(blocks) if is_head(b, True)]
+    weak = [i for i, b in enumerate(blocks) if is_head(b, False)]
+
+    cuts = []
+    if len(strong) >= 3:
+        cuts = strong
+    elif len(weak) >= 5:
+        gaps = [b - a for a, b in zip(weak, weak[1:])]
+        if gaps and sum(gaps) / len(gaps) > 800:  # 平均间距够大，才信弱标题
+            cuts = weak
+
+    chapters: list[tuple[str, str]] = []
+    if cuts:
+        if cuts[0] > 0:
+            pre = "\n\n".join(blocks[: cuts[0]])
+            if len(pre) >= 300:
+                chapters.append(("前言", pre))
+        for k, ci in enumerate(cuts):
+            end = cuts[k + 1] if k + 1 < len(cuts) else len(blocks)
+            title = blocks[ci].lstrip("#").strip() or f"第 {k + 1} 节"
+            body = "\n\n".join(blocks[ci + 1 : end]).strip()
+            if body:
+                chapters.append((title, body))
+    if not chapters:  # 没有可靠标题：按长度切
+        buf, size, n = [], 0, 0
+        for b in blocks:
+            buf.append(b)
+            size += len(b)
+            if size >= 15_000:
+                n += 1
+                chapters.append((f"第 {n} 部分", "\n\n".join(buf)))
+                buf, size = [], 0
+        if buf:
+            n += 1
+            chapters.append((f"第 {n} 部分", "\n\n".join(buf)))
+
+    # 合并过小的章
+    merged: list[tuple[str, str]] = []
+    for title, body in chapters:
+        if merged and len(body) < min_chars:
+            pt, pb = merged[-1]
+            merged[-1] = (pt, f"{pb}\n\n{title}\n\n{body}")
+        else:
+            merged.append((title, body))
+
+    # 切分过大的章
+    final: list[tuple[str, str]] = []
+    for title, body in merged:
+        if len(body) <= max_chars:
+            final.append((title, body))
+            continue
+        buf, size, part = [], 0, 1
+        for p in body.split("\n\n"):
+            buf.append(p)
+            size += len(p)
+            if size >= max_chars * 0.7:
+                final.append((f"{title}・{part}", "\n\n".join(buf)))
+                buf, size, part = [], 0, part + 1
+        if buf:
+            final.append((f"{title}・{part}" if part > 1 else title, "\n\n".join(buf)))
+    return final
+
+
+def safe_name(s: str, limit: int = 40) -> str:
+    s = re.sub(r'[\\/:*?"<>|\r\n\t]', " ", s).strip()
+    s = re.sub(r"\s+", "_", s)
+    return (s[:limit] or "untitled").strip("_")
+
+
+def polish_titles(chapters: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """修掉元数据污染出来的烂标题。"""
+    out = []
+    for i, (t, b) in enumerate(chapters, 1):
+        t = t.strip()
+        if t.lower() in JUNK_TITLE:
+            head = b[:1500]
+            if any(k in head for k in ("图书在版编目", "ISBN", "版权所有", "CIP")):
+                t = "版权与内容提要"
+            elif i == 1:
+                t = "扉页"
+            else:
+                first = next((ln for ln in b.split("\n") if ln.strip()), "")
+                t = first[:24] if 0 < len(first) <= 24 else f"第 {i} 段"
+        out.append((t, b))
+    return out
+
+
+# ---------------------------------------------------------------- 子命令
+
+def cmd_ingest(args):
+    src = Path(args.file).expanduser()
+    if not src.exists():
+        sys.exit(f"文件不存在：{src}")
+    ext = src.suffix.lower()
+    fn = EXTRACTORS.get(ext)
+    if not fn:
+        sys.exit(f"暂不支持的格式 {ext}；可用：{', '.join(sorted(EXTRACTORS))}")
+
+    print(f"读取 {src.name}  ({src.stat().st_size / 1048576:.2f} MB) ...")
+    raw, info = fn(src)
+    text = clean_text(raw)
+    if ext in PDF_LIKE:
+        text = merge_lines(text)
+
+    warnings = []
+    if info.get("scanned"):
+        warnings.append(
+            "疑似扫描版（每页文字极少）：用 render 转成图片，让模型直接读"
+        )
+    if len(text) < 500:
+        warnings.append("提取到的文字极少，检查是否加密 / 图片版 / 提取失败")
+
+    chapters = split_chapters(text, min_chars=args.min_chars, max_chars=args.max_chars)
+    chapters = polish_titles(chapters)
+    title = safe_name(src.stem)
+    out = Path(args.out) / title
+    chdir = out / "chapters"
+    chdir.mkdir(parents=True, exist_ok=True)
+    for old in chdir.glob("*.md"):
+        old.unlink()
+
+    index = []
+    for i, (ctitle, body) in enumerate(chapters, 1):
+        fname = f"{i:02d}_{safe_name(ctitle)}.md"
+        (chdir / fname).write_text(f"# {ctitle}\n\n{body}\n", encoding="utf-8")
+        index.append({"no": i, "title": ctitle, "file": fname, "chars": len(body)})
+
+    meta = {
+        "source": str(src),
+        "book": title,
+        "format": ext.lstrip("."),
+        "extract": info,
+        "chars": len(text),
+        "chapters": len(index),
+        "avg_chars": round(len(text) / max(len(index), 1)),
+        "warnings": warnings,
+        "toc": index,
+    }
+    (out / "00_meta.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    print(f"\n✅ {title}")
+    print(f"   格式 {ext[1:]} · 提取器 {info.get('extractor')}")
+    print(f"   总字数 {len(text):,} · 切出 {len(index)} 章 · 平均 {meta['avg_chars']:,} 字/章")
+    if info.get("pages"):
+        print(f"   页数 {info['pages']} · 每页 {info['chars_per_page']} 字 · 空页 {info['empty_pages']}")
+    for w in warnings:
+        print(f"   ⚠️  {w}")
+    print(f"   输出 {out}")
+    print("\n   章节目录（前 25 条）：")
+    for c in index[:25]:
+        print(f"   {c['no']:>3}. {c['title'][:38]:<40} {c['chars']:>8,}")
+    if len(index) > 25:
+        print(f"   ... 其余 {len(index) - 25} 章见 00_meta.json")
+    return out
+
+
+def load_meta(book: Path) -> dict:
+    f = book / "00_meta.json"
+    if not f.exists():
+        sys.exit(f"不是 readkit 书目录（缺 00_meta.json）：{book}")
+    return json.loads(f.read_text(encoding="utf-8"))
+
+
+def cmd_toc(args):
+    meta = load_meta(Path(args.book))
+    print(f"{meta['book']}  ·  {meta['chars']:,} 字  ·  {meta['chapters']} 章\n")
+    for c in meta["toc"]:
+        print(f"{c['no']:>3}. {c['title'][:50]:<52} {c['chars']:>8,}  {c['file']}")
+
+
+def cmd_stat(args):
+    meta = load_meta(Path(args.book))
+    chars = [c["chars"] for c in meta["toc"]] or [0]
+    print(f"书名   {meta['book']}")
+    print(f"来源   {meta['source']}")
+    print(f"格式   {meta['format']}  ({meta['extract'].get('extractor')})")
+    print(f"字数   {meta['chars']:,}   章数 {meta['chapters']}")
+    print(f"最长   {max(chars):,} 字   最短 {min(chars):,} 字   中位 {sorted(chars)[len(chars)//2]:,} 字")
+    print(f"约合   {round(meta['chars'] * 0.7 / 1000)}k–{round(meta['chars'] * 1.0 / 1000)}k tokens（中文粗估）")
+    for w in meta["warnings"]:
+        print(f"⚠️  {w}")
+
+
+def cmd_search(args):
+    book = Path(args.book)
+    meta = load_meta(book)
+    pat = re.compile(args.pattern, re.I)
+    hits, shown = 0, 0
+    for c in meta["toc"]:
+        path = book / "chapters" / c["file"]
+        if not path.exists():
+            continue
+        lines = path.read_text(encoding="utf-8").split("\n")
+        for i, ln in enumerate(lines):
+            if not pat.search(ln):
+                continue
+            hits += 1
+            if shown >= args.max:
+                continue
+            lo, hi = max(0, i - args.C), min(len(lines), i + args.C + 1)
+            print(f"\n[{c['no']:02d} {c['title'][:30]}] 第 {i + 1} 行")
+            for j in range(lo, hi):
+                print(f" {'»' if j == i else ' '} {lines[j][:200]}")
+            shown += 1
+    print(f"\n共命中 {hits} 处，显示 {min(shown, args.max)} 处")
+
+
+def cmd_show(args):
+    book = Path(args.book)
+    meta = load_meta(book)
+    key = args.which
+    target = None
+    if key.isdigit():
+        target = next((c for c in meta["toc"] if c["no"] == int(key)), None)
+    if target is None:
+        target = next((c for c in meta["toc"] if key in c["title"]), None)
+    if target is None:
+        sys.exit(f"找不到章节：{key}")
+    text = (book / "chapters" / target["file"]).read_text(encoding="utf-8")
+    if args.head and len(text) > args.head:
+        print(text[: args.head])
+        print(f"\n...（本章共 {len(text):,} 字，已截断）")
+    else:
+        print(text)
+
+
+TEMPLATES = {
+    "INDEX.md": """# {book} · 全书地图
+
+> 全书唯一"进过脑子"的部分。每读完一章补一行，不抄原文。
+
+## 一句话
+这本书要解决的问题是：____
+作者给的答案是：____
+
+## 章节
+| # | 标题 | 这章解决了什么 | 我的态度 |
+|---|---|---|---|
+{rows}
+
+## 核心概念（我自己的话）
+-
+
+## 我的疑问 / 不同意
+-
+""",
+    "question_bank.md": """# 自测题库
+
+> 规则：先自己答，再看答案。答不上的标 ❌，一周后重做。
+
+## 第 1 章
+- [ ] Q：
+  - 我的答案：
+  - 原文 / 正确答案（第几章）：
+""",
+    "reading_log.md": """# 阅读日志
+
+| 日期 | 读到 | 花了多久 | 一句收获 |
+|---|---|---|---|
+""",
+}
+
+
+def cmd_init(args):
+    book = Path(args.book)
+    meta = load_meta(book)
+    rows = "\n".join(f"| {c['no']} | {c['title'][:30]} |  |  |" for c in meta["toc"])
+    for name, tpl in TEMPLATES.items():
+        f = book / name
+        if f.exists():
+            print(f"跳过（已存在）{name}")
+            continue
+        f.write_text(
+            tpl.replace("{book}", meta["book"]).replace("{rows}", rows), encoding="utf-8"
+        )
+        print(f"创建 {name}")
+    (book / "notes").mkdir(exist_ok=True)
+    print("创建 notes/")
+
+
+def _note_index(book: Path) -> set[int]:
+    """笔记即视为读过；讲稿则要求真写过内容，空模板不算。"""
+    nd = book / "notes"
+    done = set()
+    if not nd.exists():
+        return done
+    for f in nd.glob("*.md"):
+        m = re.match(r"(\d+)", f.name)
+        if not m:
+            continue
+        n = int(m.group(1))
+        if "_讲稿_" in f.name:
+            txt = f.read_text(encoding="utf-8")
+            body = txt.split("## 3 分钟版", 1)[-1].split("## 类比", 1)[0]
+            if len(body.strip()) > 50:
+                done.add(n)
+        else:
+            done.add(n)
+    return done
+
+
+def cmd_progress(args):
+    book = Path(args.book)
+    meta = load_meta(book)
+    done = _note_index(book)
+    nos = {c["no"] for c in meta["toc"]}
+    for c in meta["toc"]:
+        print(
+            f"{'✅' if c['no'] in done else '⬜'} {c['no']:>3}. "
+            f"{c['title'][:44]:<46} {c['chars']:>7,}"
+        )
+    print(f"\n已读 {len(done & nos)}/{meta['chapters']} 章")
+
+
+def cmd_next(args):
+    book = Path(args.book)
+    meta = load_meta(book)
+    done = _note_index(book)
+    for c in meta["toc"]:
+        if c["no"] not in done:
+            print(f"下一章：{c['no']:02d} · {c['title']}  ({c['chars']:,} 字)")
+            print(f"{book / 'chapters' / c['file']}")
+            return
+    print("全部读完 🎉  该做全书复盘了")
+
+
+FEYNMAN_TPL = """# 第 {no} 章讲稿 · {title}
+
+> 三条禁令：① 不许用原文措辞 ② 术语必须先用大白话解释 ③ 必须有一个自己的类比
+> 违反任意一条 = 这章还没懂，回去重读。
+
+## 3 分钟版（讲给一个没读过这本书的人）
+
+## 类比 / 我自己的例子（书里的不算）
+
+## 我预计听众会问的三个问题
+1.
+2.
+3.
+
+## 我卡住的地方（这里才是这章对我的价值）
+
+## 讲完之后：听众自己举出的新例子
+"""
+
+
+def cmd_feynman(args):
+    book = Path(args.book)
+    meta = load_meta(book)
+    target = None
+    if args.which:
+        if args.which.isdigit():
+            target = next((c for c in meta["toc"] if c["no"] == int(args.which)), None)
+        if target is None:
+            target = next((c for c in meta["toc"] if args.which in c["title"]), None)
+    if target is None:
+        done = _note_index(book)
+        target = next((c for c in meta["toc"] if c["no"] not in done), None)
+    if target is None:
+        sys.exit("全部读完了，没有待讲的章节")
+
+    f = book / "notes" / f"{target['no']:02d}_讲稿_{safe_name(target['title'], 24)}.md"
+    if f.exists():
+        print(f"讲稿已存在：{f}")
+    else:
+        f.parent.mkdir(exist_ok=True)
+        f.write_text(
+            FEYNMAN_TPL.format(no=target["no"], title=target["title"]), encoding="utf-8"
+        )
+        print(f"已生成讲稿：{f}")
+
+    print(f"\n原文：{book / 'chapters' / target['file']}")
+    print(f"本章 {target['chars']:,} 字\n")
+    print("── 三条禁令 ──")
+    print("  ① 不许用原文措辞（出现就是背下来了）")
+    print("  ② 术语第一次出现必须用大白话解释")
+    print("  ③ 必须有一个自己的类比 / 例子\n")
+    print("── 验收判据 ──")
+    print("  讲完，听众能自己举出一个你没举过的例子 → 真懂")
+    print("  听众只能点头说'有道理'            → 你只是讲得顺")
+    print("\n写完 / 录音转文字后，把讲稿发给我，我按判据挑漏洞。")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="readkit", description="多格式书籍提取 / 切章 / 检索")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    a = sub.add_parser("ingest", help="提取并切章")
+    a.add_argument("file")
+    a.add_argument("--out", default="library")
+    a.add_argument("--min-chars", type=int, default=800)
+    a.add_argument("--max-chars", type=int, default=60_000)
+    a.set_defaults(func=cmd_ingest)
+
+    for name, fn, hlp in [
+        ("toc", cmd_toc, "列出章节"),
+        ("stat", cmd_stat, "统计信息"),
+        ("init", cmd_init, "生成 INDEX / 题库 / 日志模板"),
+        ("progress", cmd_progress, "看读到哪了"),
+        ("next", cmd_next, "下一章该读哪"),
+    ]:
+        s = sub.add_parser(name, help=hlp)
+        s.add_argument("book")
+        s.set_defaults(func=fn)
+
+    s = sub.add_parser("search", help="全书正则检索")
+    s.add_argument("book")
+    s.add_argument("pattern")
+    s.add_argument("-C", type=int, default=1, help="上下文行数")
+    s.add_argument("--max", type=int, default=30, help="最多显示多少处")
+    s.set_defaults(func=cmd_search)
+
+    s = sub.add_parser("show", help="打印一章")
+    s.add_argument("book")
+    s.add_argument("which", help="章节号或标题片段")
+    s.add_argument("--head", type=int, default=0, help="只打印前 N 字")
+    s.set_defaults(func=cmd_show)
+
+    s = sub.add_parser("feynman", help="生成费曼讲稿（默认下一章未读的）")
+    s.add_argument("book")
+    s.add_argument("which", nargs="?", default="", help="章节号或标题片段，可省略")
+    s.set_defaults(func=cmd_feynman)
+
+    s = sub.add_parser("render", help="扫描版 PDF -> 页面 PNG（交给多模态模型直接读）")
+    s.add_argument("file")
+    s.add_argument("--pages", default="", help="如 1-14 或 2,5,9，默认全部")
+    s.add_argument("--long-side", type=int, default=2400, help="长边像素数，默认 2400")
+    s.add_argument("--out", default="", help="输出目录")
+    s.set_defaults(func=cmd_render)
+
+    args = p.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

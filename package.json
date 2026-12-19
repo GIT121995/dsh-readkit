@@ -1,0 +1,64 @@
+{
+  "name": "dsh-readkit",
+  "version": "0.2.6",
+  "type": "module",
+  "description": "把本地书籍变成可检索的章节，按费曼法陪你读的 DeepSeek Harness 插件：readkit / readkit_pages 工具 + 右侧栏读书库面板。",
+  "license": "MIT",
+  "author": "GIT121995",
+  "homepage": "https://github.com/GIT121995/dsh-readkit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GIT121995/dsh-readkit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/GIT121995/dsh-readkit/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "ebook",
+    "epub",
+    "pdf",
+    "feynman",
+    "reading",
+    "book",
+    "reader"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "readkit/readkit.py",
+    "readkit/README.md",
+    "readkit/STUDY.md"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  }
+}

@@ -1,0 +1,5 @@
+- insert:
+    - id: readkit
+      name: dsh-readkit
+      config:
+        python: python
