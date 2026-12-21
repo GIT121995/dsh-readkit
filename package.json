@@ -3,7 +3,7 @@
   "version": "0.2.6",
   "type": "module",
   "description": "把本地书籍变成可检索的章节，按费曼法陪你读的 DeepSeek Harness 插件：readkit / readkit_pages 工具 + 右侧栏读书库面板。",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "GIT121995",
   "homepage": "https://github.com/GIT121995/dsh-readkit#readme",
   "repository": {

@@ -1,6 +1,6 @@
 # dsh-readkit · 读书工具
 
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![dsh](https://img.shields.io/badge/DSH-plugin-5BE7F0.svg)](https://github.com/deepseek-ai/deepseek-harness)
 
 把书变成**可检索的章节**，按费曼法陪你读——不是让 AI 把书读完讲给你听。
@@ -102,4 +102,4 @@ python readkit/readkit.py render "扫描版.pdf" --pages 1-14
 
 ## License
 
-MIT。见 [LICENSE](LICENSE)。
+本项目采用 **MITNC-1.0（MIT + NO CLAUDE）**，source-available（非 OSI 开源许可）。详见 [LICENSE](LICENSE)，背景见 [the-shop/mitnc](https://github.com/the-shop/mitnc)。
