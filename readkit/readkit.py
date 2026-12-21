@@ -19,6 +19,8 @@ readkit —— 多格式书籍提取 / 切章 / 检索工具
 from __future__ import annotations
 
 import argparse
+import datetime
+import hashlib
 import json
 import re
 import sys
@@ -607,15 +609,23 @@ def cmd_search(args):
 def cmd_show(args):
     book = Path(args.book)
     meta = load_meta(book)
-    key = args.which
-    target = None
-    if key.isdigit():
-        target = next((c for c in meta["toc"] if c["no"] == int(key)), None)
-    if target is None:
-        target = next((c for c in meta["toc"] if key in c["title"]), None)
-    if target is None:
-        sys.exit(f"找不到章节：{key}")
-    text = (book / "chapters" / target["file"]).read_text(encoding="utf-8")
+    target = find_chapter(meta, args.which)
+    lang = getattr(args, "lang", "") or ""
+    if lang:
+        if lang != "zh":
+            sys.exit(f"不支持的 --lang：{lang}（目前只支持 zh）")
+        manifest = load_translation_manifest(book)
+        record = (manifest.get("chapters") or {}).get(str(target["no"]))
+        if not isinstance(record, dict) or record.get("status") != "ready":
+            sys.exit(f"第 {target['no']} 章还没有已发布的 ready 译文：{target['title']}")
+        translation_file = translation_dir(book) / Path(
+            str(record.get("file") or target["file"])
+        ).name
+        if not translation_file.is_file():
+            sys.exit(f"译文文件不存在：{translation_file}")
+        text = translation_file.read_text(encoding="utf-8")
+    else:
+        text = (book / "chapters" / target["file"]).read_text(encoding="utf-8")
     if args.head and len(text) > args.head:
         print(text[: args.head])
         print(f"\n...（本章共 {len(text):,} 字，已截断）")
@@ -780,6 +790,575 @@ def cmd_feynman(args):
     print("\n写完 / 录音转文字后，把讲稿发给我，我按判据挑漏洞。")
 
 
+# ---------------------------------------------------------------- 译文与插图本
+
+TITLE_LINE = re.compile(r"^#\s+(.*)$")
+CJK_CHAR = re.compile(r"[\u4e00-\u9fff]")
+LATIN_CHAR = re.compile(r"[A-Za-z]")
+KANA_CHAR = re.compile(r"[\u3040-\u30ff]")
+EDITION_NAME = re.compile(r"^(\d{2,})-v(\d+)$")
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_path(path: Path) -> str:
+    return sha256_bytes(path.read_bytes())
+
+
+def iso_now() -> str:
+    return datetime.datetime.now().astimezone().isoformat()
+
+
+def parse_markdown_parts(text: str) -> tuple:
+    """按契约 1.1 切分：首行 # 标题 + 空行分隔的段落块。"""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    text = text.strip()
+    if not text:
+        return None, []
+    lines = text.split("\n")
+    title = None
+    match = TITLE_LINE.match(lines[0].strip())
+    if match:
+        title = match.group(1).strip()
+        lines = lines[1:]
+    body = "\n".join(lines)
+    blocks = [block.strip() for block in re.split(r"\n\s*\n", body) if block.strip()]
+    return title, blocks
+
+
+def detect_language(text: str) -> str:
+    cjk = len(CJK_CHAR.findall(text))
+    latin = len(LATIN_CHAR.findall(text))
+    kana = len(KANA_CHAR.findall(text))
+    if cjk >= 20 and cjk >= latin and kana < 10:
+        return "zh"
+    return "other"
+
+
+def find_chapter(meta: dict, key: str) -> dict:
+    target = None
+    if key.isdigit():
+        target = next((c for c in meta["toc"] if c["no"] == int(key)), None)
+    if target is None:
+        target = next((c for c in meta["toc"] if key in c["title"]), None)
+    if target is None:
+        sys.exit(f"找不到章节：{key}")
+    return target
+
+
+def translation_dir(book: Path) -> Path:
+    return book / "translations" / "zh"
+
+
+def translation_manifest_path(book: Path) -> Path:
+    return translation_dir(book) / "00_translation.json"
+
+
+def load_translation_manifest(book: Path, strict: bool = True) -> dict:
+    path = translation_manifest_path(book)
+    empty = {"targetLang": "zh", "chapters": {}}
+    if not path.exists():
+        return empty
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        if strict:
+            sys.exit(f"译文 manifest 已损坏，无法读取：{path}（{exc}）")
+        return empty
+    if not isinstance(data, dict):
+        if strict:
+            sys.exit(f"译文 manifest 格式错误：{path}")
+        return empty
+    if not isinstance(data.get("chapters"), dict):
+        if strict:
+            sys.exit(f"译文 manifest 缺少 chapters 对象：{path}")
+        data["chapters"] = {}
+    data["targetLang"] = "zh"
+    return data
+
+
+def write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def emit_json(data: dict) -> None:
+    print(json.dumps(data, ensure_ascii=False))
+
+
+def cmd_translate(args):
+    action = args.action
+    book = Path(args.book).expanduser().resolve()
+    meta = load_meta(book)
+
+    if action == "list":
+        manifest = load_translation_manifest(book)
+        items = []
+        for key, record in (manifest.get("chapters") or {}).items():
+            if not isinstance(record, dict):
+                continue
+            no = record.get("no")
+            if no is None:
+                try:
+                    no = int(key)
+                except (TypeError, ValueError):
+                    continue
+            file_name = str(record.get("file") or "")
+            source = book / "chapters" / Path(file_name).name if file_name else None
+            stale = True
+            if source is not None and source.exists():
+                try:
+                    stale = record.get("sourceHash") != sha256_path(source)
+                except OSError:
+                    stale = True
+            current = next((c for c in meta["toc"] if c["no"] == no), None)
+            items.append({
+                "chapter": no,
+                "title": (current or {}).get("title", record.get("title", "")),
+                "titleZh": record.get("titleZh", ""),
+                "status": record.get("status", "draft"),
+                "blocks": record.get("blocks", 0),
+                "stale": stale,
+                "file": file_name,
+            })
+        items.sort(key=lambda item: item["chapter"])
+        emit_json({"targetLang": "zh", "chapters": items})
+        return
+
+    key = str(getattr(args, "chapter", "") or "")
+    if not key:
+        sys.exit(f"translate {action} 需要 chapter 参数")
+    chapter = find_chapter(meta, key)
+    no = chapter["no"]
+    source_name = Path(str(chapter["file"])).name
+    source_file = book / "chapters" / source_name
+    if not source_file.exists():
+        sys.exit(f"章节文件不存在：{source_file}")
+    source_bytes = source_file.read_bytes()
+    try:
+        source_text = source_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        sys.exit(f"章节文件不是有效的 UTF-8：{source_file}（{exc}）")
+    source_blocks = parse_markdown_parts(source_text)[1]
+    source_hash = sha256_bytes(source_bytes)
+    target_file = translation_dir(book) / source_name
+    manifest_file = translation_manifest_path(book)
+    glossary_file = translation_dir(book) / "_glossary.md"
+
+    if action == "init":
+        manifest = load_translation_manifest(book)
+        chapters = manifest.setdefault("chapters", {})
+        existing = chapters.get(str(no))
+        if not isinstance(existing, dict):
+            existing = None
+        existing_summary = None
+        if existing is not None:
+            existing_summary = {
+                "status": existing.get("status", "draft"),
+                "titleZh": existing.get("titleZh", ""),
+                "blocks": existing.get("blocks", 0),
+                "translatedAt": existing.get("translatedAt", ""),
+            }
+        if existing is None:
+            record = {
+                "no": no,
+                "file": source_name,
+                "title": chapter["title"],
+                "titleZh": "",
+                "sourceHash": source_hash,
+                "translationHash": "",
+                "blocks": len(source_blocks),
+                "status": "draft",
+                "createdAt": iso_now(),
+                "translatedAt": "",
+            }
+        elif existing.get("status") == "ready":
+            # ready 记录不降级，也不改写它的哈希/块数，否则会丢失“过时”判断。
+            record = existing
+        else:
+            record = {
+                "no": no,
+                "file": source_name,
+                "title": chapter["title"],
+                "titleZh": existing.get("titleZh", ""),
+                "sourceHash": source_hash,
+                "translationHash": existing.get("translationHash", ""),
+                "blocks": len(source_blocks),
+                "status": "draft",
+                "createdAt": existing.get("createdAt") or iso_now(),
+                "translatedAt": existing.get("translatedAt", ""),
+            }
+        chapters[str(no)] = record
+        manifest["targetLang"] = "zh"
+        write_json(manifest_file, manifest)
+        glossary_text = ""
+        if glossary_file.exists():
+            try:
+                glossary_text = glossary_file.read_text(encoding="utf-8")
+            except Exception:
+                glossary_text = ""
+        emit_json({
+            "ok": True,
+            "book": book.name,
+            "chapter": no,
+            "title": chapter["title"],
+            "sourceFile": str(source_file),
+            "sourceBlocks": len(source_blocks),
+            "sourceChars": len(source_text),
+            "sourceHash": source_hash,
+            "targetLang": "zh",
+            "targetFile": str(target_file),
+            "manifest": str(manifest_file),
+            "glossary": str(glossary_file),
+            "glossaryText": glossary_text,
+            "existing": existing_summary,
+        })
+        return
+
+    if action == "publish":
+        file_arg = str(getattr(args, "file", "") or "")
+        if not file_arg:
+            sys.exit("translate publish 需要 --file 参数（译文 Markdown 绝对路径）")
+        input_file = Path(file_arg).expanduser()
+        if not input_file.is_file():
+            sys.exit(f"译文文件不存在：{input_file}")
+        translation_bytes = input_file.read_bytes()
+        try:
+            translation_text = translation_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            sys.exit(f"译文文件不是有效的 UTF-8：{input_file}（{exc}）")
+        title_zh, translation_blocks = parse_markdown_parts(translation_text)
+        if not title_zh:
+            sys.exit("译文缺少标题：第一行必须是 `# 中文标题`")
+        if len(translation_blocks) != len(source_blocks):
+            sys.exit(
+                f"段落未对齐：译文 {len(translation_blocks)} 段，原文 {len(source_blocks)} 段；"
+                "译文段落必须与原文一一对应（不合并、不拆分）"
+            )
+        if any(not block.strip() for block in translation_blocks):
+            sys.exit("译文存在空段落")
+        glossary_bytes = None
+        glossary_arg = str(getattr(args, "glossary_file", "") or "")
+        if glossary_arg:
+            glossary_source = Path(glossary_arg).expanduser()
+            if not glossary_source.is_file():
+                sys.exit(f"术语表文件不存在：{glossary_source}")
+            glossary_bytes = glossary_source.read_bytes()
+            try:
+                glossary_bytes.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                sys.exit(f"术语表文件不是有效的 UTF-8：{glossary_source}（{exc}）")
+        manifest = load_translation_manifest(book)
+        chapters = manifest.setdefault("chapters", {})
+        existing = chapters.get(str(no))
+        if not isinstance(existing, dict):
+            existing = None
+        created_at = (existing or {}).get("createdAt") or iso_now()
+        translation_hash = sha256_bytes(translation_bytes)
+        record = {
+            "no": no,
+            "file": source_name,
+            "title": chapter["title"],
+            "titleZh": title_zh,
+            "sourceHash": source_hash,
+            "translationHash": translation_hash,
+            "blocks": len(source_blocks),
+            "status": "ready",
+            "createdAt": created_at,
+            "translatedAt": iso_now(),
+        }
+        # 所有校验都在上面完成；校验失败时不会动已有 ready 译文或记录。
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        target_file.write_bytes(translation_bytes)
+        if glossary_bytes is not None:
+            glossary_file.write_bytes(glossary_bytes)
+        chapters[str(no)] = record
+        manifest["targetLang"] = "zh"
+        write_json(manifest_file, manifest)
+        emit_json({
+            "ok": True,
+            "chapter": no,
+            "title": chapter["title"],
+            "titleZh": title_zh,
+            "blocks": len(source_blocks),
+            "targetFile": str(target_file),
+            "sourceHash": source_hash,
+            "translationHash": translation_hash,
+            "manifest": str(manifest_file),
+        })
+        return
+
+    sys.exit(f"未知 translate 操作：{action}")
+
+
+def illustration_meta(book: Path, edition: str) -> tuple:
+    if not EDITION_NAME.match(edition):
+        sys.exit(f"非法版本号：{edition}（应形如 05-v1）")
+    root = (book / "illustrated").resolve()
+    edition_dir = (root / edition).resolve()
+    try:
+        edition_dir.relative_to(root)
+    except ValueError:
+        sys.exit(f"非法版本号：{edition}")
+    meta_path = edition_dir / "meta.json"
+    if not meta_path.is_file():
+        sys.exit(f"插图本版本不存在：{edition}")
+    try:
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        sys.exit(f"插图本 meta 已损坏：{meta_path}（{exc}）")
+    if not isinstance(data, dict):
+        sys.exit(f"插图本 meta 格式错误：{meta_path}")
+    return edition_dir, meta_path, data
+
+
+def validate_illustration_html(html: str) -> None:
+    lower = html.lower()
+    if "<html" not in lower:
+        sys.exit("HTML 缺少 <html> 根标签")
+    for token in ("<script", "javascript:", "<iframe", "<object", "<embed"):
+        if token in lower:
+            sys.exit(f"HTML 禁止包含 {token}")
+    if re.search(r"@import\b", html, re.I):
+        sys.exit("HTML 禁止使用 CSS @import")
+    for match in re.finditer(
+        r"\b(?:src|href)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))",
+        html,
+        re.I | re.S,
+    ):
+        value = next((group for group in match.groups() if group is not None), "").strip()
+        if value.lower().startswith(("http://", "https://", "//")):
+            sys.exit(f"HTML 禁止外链资源：{value}")
+    if re.search(r"url\(\s*['\"]?\s*(?:https?:)?//", html, re.I):
+        sys.exit("HTML 禁止使用外链 url() 资源")
+
+
+def cmd_illustrate(args):
+    action = args.action
+    book = Path(args.book).expanduser().resolve()
+    meta = load_meta(book)
+    template_dir = Path(__file__).resolve().parent / "illustrate" / "templates"
+
+    if action == "list":
+        editions = []
+        root = book / "illustrated"
+        if root.is_dir():
+            for entry in root.iterdir():
+                if not entry.is_dir():
+                    continue
+                meta_file = entry / "meta.json"
+                if not meta_file.is_file():
+                    continue
+                try:
+                    data = json.loads(meta_file.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if isinstance(data, dict):
+                    editions.append(data)
+
+        def sort_key(item: dict):
+            try:
+                chapter_no = int(item.get("chapterNo", 0))
+            except (TypeError, ValueError):
+                chapter_no = 0
+            match = re.search(r"-v(\d+)$", str(item.get("edition", "")))
+            version = int(match.group(1)) if match else 0
+            return chapter_no, version
+
+        editions.sort(key=sort_key)
+        emit_json({"editions": editions})
+        return
+
+    if action == "init":
+        key = str(getattr(args, "chapter", "") or "")
+        if not key:
+            sys.exit("illustrate init 需要 chapter 参数")
+        chapter = find_chapter(meta, key)
+        no = chapter["no"]
+        chapter_file = book / "chapters" / Path(str(chapter["file"])).name
+        if not chapter_file.is_file():
+            sys.exit(f"章节文件不存在：{chapter_file}")
+        chapter_bytes = chapter_file.read_bytes()
+        try:
+            chapter_text = chapter_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            sys.exit(f"章节文件不是有效的 UTF-8：{chapter_file}（{exc}）")
+        chapter_hash = sha256_bytes(chapter_bytes)
+        mode = args.mode or "story"
+        if mode not in ("story", "explainer"):
+            sys.exit("mode 只接受 story 或 explainer")
+        style = args.style or "deco-silhouette"
+        title = args.title if args.title not in (None, "") else chapter["title"]
+
+        manifest = load_translation_manifest(book, strict=False)
+        record = (manifest.get("chapters") or {}).get(str(no))
+        if not isinstance(record, dict):
+            record = None
+        source_file = chapter_file
+        used_translation = False
+        if record is not None and record.get("status") == "ready":
+            translated_name = Path(str(record.get("file") or chapter["file"])).name
+            candidate = translation_dir(book) / translated_name
+            if candidate.is_file():
+                source_file = candidate
+                used_translation = True
+        if used_translation:
+            text_source = "translation"
+            text_lang = "zh"
+            source_rel = f"translations/zh/{source_file.name}"
+        else:
+            if detect_language(chapter_text) != "zh":
+                sys.exit(
+                    f"第 {no} 章没有就绪的中文译文，且原文不是中文；"
+                    "请先用 translate init/publish（或 readkit_translate）翻译并发布"
+                )
+            text_source = "original"
+            text_lang = "zh"
+            source_rel = f"chapters/{chapter_file.name}"
+        source_hash = sha256_path(source_file)
+
+        root = book / "illustrated"
+        versions = []
+        if root.is_dir():
+            pattern = re.compile(rf"^{no:02d}-v(\d+)$")
+            for entry in root.iterdir():
+                if entry.is_dir():
+                    match = pattern.match(entry.name)
+                    if match:
+                        versions.append(int(match.group(1)))
+        version = max(versions, default=0) + 1
+        edition = f"{no:02d}-v{version}"
+        edition_dir = root / edition
+        edition_dir.mkdir(parents=True, exist_ok=True)
+        stamp = iso_now()
+        data = {
+            "edition": edition,
+            "chapterNo": no,
+            "chapterTitle": chapter["title"],
+            "title": title,
+            "mode": mode,
+            "style": style,
+            "textLang": text_lang,
+            "textSource": text_source,
+            "sourceFile": source_rel,
+            "sourceHash": source_hash,
+            "chapterHash": chapter_hash,
+            "status": "draft",
+            "figures": 0,
+            "htmlBytes": 0,
+            "createdAt": stamp,
+            "updatedAt": stamp,
+        }
+        write_json(edition_dir / "meta.json", data)
+        emit_json({
+            "ok": True,
+            "book": book.name,
+            "chapter": no,
+            "chapterTitle": chapter["title"],
+            "edition": edition,
+            "editionDir": str(edition_dir),
+            "title": title,
+            "mode": mode,
+            "style": style,
+            "textLang": text_lang,
+            "textSource": text_source,
+            "sourceFile": str(source_file),
+            "sourceHash": source_hash,
+            "chapterHash": chapter_hash,
+            "status": "draft",
+            "templateDir": str(template_dir),
+        })
+        return
+
+    if action == "publish":
+        edition = str(getattr(args, "edition", "") or "")
+        if not edition:
+            sys.exit("illustrate publish 需要 edition 参数")
+        file_arg = str(getattr(args, "file", "") or "")
+        if not file_arg:
+            sys.exit("illustrate publish 需要 --file 参数（HTML 绝对路径）")
+        edition_dir, meta_file, data = illustration_meta(book, edition)
+        html_source = Path(file_arg).expanduser()
+        if not html_source.is_file():
+            sys.exit(f"HTML 文件不存在：{html_source}")
+        html_bytes = html_source.read_bytes()
+        if len(html_bytes) == 0:
+            sys.exit("HTML 文件为空")
+        if len(html_bytes) > 8 * 1024 * 1024:
+            sys.exit("HTML 文件超过 8 MiB 上限")
+        try:
+            html_text = html_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            sys.exit(f"HTML 文件不是有效的 UTF-8：{html_source}（{exc}）")
+        if html_text.startswith("\ufeff"):
+            html_text = html_text[1:]
+        validate_illustration_html(html_text)
+
+        figures_arg = getattr(args, "figures", None)
+        if figures_arg is not None:
+            if figures_arg < 0:
+                sys.exit("--figures 必须是非负整数")
+            figures = figures_arg
+        else:
+            figures = len(re.findall(r"<figure", html_text, re.I))
+
+        chapter_no = data.get("chapterNo")
+        chapter = next((c for c in meta["toc"] if c["no"] == chapter_no), None)
+        if chapter is None:
+            sys.exit(f"版本关联的原章节不存在：{chapter_no}")
+        chapter_path = book / "chapters" / Path(str(chapter["file"])).name
+        if not chapter_path.is_file():
+            sys.exit(f"原章节文件不存在：{chapter_path}")
+        chapter_hash = sha256_path(chapter_path)
+
+        source_rel = str(data.get("sourceFile") or "").replace("\\", "/")
+        if not source_rel:
+            sys.exit("版本 meta 缺少 sourceFile")
+        source_path = (book / source_rel).resolve()
+        try:
+            source_path.relative_to(book)
+        except ValueError:
+            sys.exit(f"版本 sourceFile 越界：{source_rel}")
+        if not source_path.is_file():
+            sys.exit(f"版本源文本不存在：{source_rel}")
+        source_hash = sha256_path(source_path)
+
+        title_arg = getattr(args, "title", None)
+        title = title_arg if title_arg not in (None, "") else data.get("title", "")
+        updated = dict(data)
+        updated.update({
+            "status": "ready",
+            "figures": figures,
+            "htmlBytes": len(html_bytes),
+            "updatedAt": iso_now(),
+            "title": title,
+            "chapterHash": chapter_hash,
+            "sourceHash": source_hash,
+        })
+        # 校验全部通过后才落盘，失败不会把已有 ready 版本改坏。
+        (edition_dir / "index.html").write_bytes(html_bytes)
+        write_json(meta_file, updated)
+        emit_json({
+            "ok": True,
+            "book": book.name,
+            "edition": edition,
+            "status": "ready",
+            "figures": figures,
+            "htmlBytes": len(html_bytes),
+            "title": title,
+            "meta": str(meta_file),
+        })
+        return
+
+    sys.exit(f"未知 illustrate 操作：{action}")
+
+
 def main():
     p = argparse.ArgumentParser(prog="readkit", description="多格式书籍提取 / 切章 / 检索")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -813,6 +1392,7 @@ def main():
     s.add_argument("book")
     s.add_argument("which", help="章节号或标题片段")
     s.add_argument("--head", type=int, default=0, help="只打印前 N 字")
+    s.add_argument("--lang", default="", help="打印已发布译文，例如 --lang zh")
     s.set_defaults(func=cmd_show)
 
     s = sub.add_parser("feynman", help="生成费曼讲稿（默认下一章未读的）")
@@ -826,6 +1406,48 @@ def main():
     s.add_argument("--long-side", type=int, default=2400, help="长边像素数，默认 2400")
     s.add_argument("--out", default="", help="输出目录")
     s.set_defaults(func=cmd_render)
+
+    s = sub.add_parser("translate", help="译文：init / publish / list")
+    ts = s.add_subparsers(dest="action", required=True)
+
+    t = ts.add_parser("init", help="登记待译章节并返回原文段落与当前术语表")
+    t.add_argument("book")
+    t.add_argument("chapter", help="章节号或标题片段")
+    t.set_defaults(func=cmd_translate)
+
+    t = ts.add_parser("publish", help="校验段落对齐并发布译文")
+    t.add_argument("book")
+    t.add_argument("chapter", help="章节号或标题片段")
+    t.add_argument("--file", required=True, help="译文 Markdown 绝对路径")
+    t.add_argument("--glossary-file", default="", help="可选：术语表 Markdown 绝对路径")
+    t.set_defaults(func=cmd_translate)
+
+    t = ts.add_parser("list", help="列出译文状态与是否过时")
+    t.add_argument("book")
+    t.set_defaults(func=cmd_translate)
+
+    s = sub.add_parser("illustrate", help="插图本：init / publish / list")
+    isub = s.add_subparsers(dest="action", required=True)
+
+    t = isub.add_parser("init", help="创建新的插图本草稿版本")
+    t.add_argument("book")
+    t.add_argument("chapter", help="章节号或标题片段")
+    t.add_argument("--title", default=None, help="插图本标题")
+    t.add_argument("--mode", default="story", help="story 或 explainer")
+    t.add_argument("--style", default="deco-silhouette", help="样式名")
+    t.set_defaults(func=cmd_illustrate)
+
+    t = isub.add_parser("publish", help="校验 HTML 并发布为就绪版本")
+    t.add_argument("book")
+    t.add_argument("edition", help="版本号，例如 05-v1")
+    t.add_argument("--file", required=True, help="单文件 HTML 绝对路径")
+    t.add_argument("--figures", type=int, default=None, help="插图数量（默认统计 <figure>）")
+    t.add_argument("--title", default=None, help="可选：更新标题")
+    t.set_defaults(func=cmd_illustrate)
+
+    t = isub.add_parser("list", help="列出插图本版本")
+    t.add_argument("book")
+    t.set_defaults(func=cmd_illustrate)
 
     args = p.parse_args()
     args.func(args)

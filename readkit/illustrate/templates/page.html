@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>书名 · 插图本（模板骨架）</title>
+<meta name="description" content="readkit 插图本单文件骨架：替换封面、章节正文与插图占位后发布。">
+<style>
+:root{
+  --paper:#f4ecda;
+  --paper-deep:#e9dcc2;
+  --cream:#fbf6ea;
+  --ink:#1f261f;
+  --ink-2:#4a4b3f;
+  --ink-3:#6d6a58;
+  --navy:#22384d;
+  --wine:#8a2e2a;
+  --gold:#a9853f;
+  --rule:#c8b58e;
+  --serif:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong","SimSun",serif;
+  --kai:"Kaiti SC","STKaiti","KaiTi","楷体","FangSong",serif;
+  --latin:Georgia,"Times New Roman",serif;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;
+  color:var(--ink);
+  font-family:var(--serif);
+  font-size:18px;
+  line-height:1.95;
+  background:linear-gradient(180deg,#f8f1e2 0%,var(--paper) 42%,#eee2cb 100%);
+}
+svg{display:block;max-width:100%;height:auto}
+figure{margin:0}
+.frame{
+  padding:clamp(5px,1vw,10px);
+  background:var(--cream);
+  box-shadow:0 30px 64px -36px rgba(60,42,14,.5),0 1px 0 rgba(255,255,255,.55) inset;
+}
+.book{
+  width:min(100%,1120px);
+  margin:0 auto;
+  padding:0 clamp(16px,4vw,52px);
+}
+
+/* 封面 */
+.cover{
+  min-height:100svh;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  padding:clamp(44px,7vh,80px) 0 34px;
+  text-align:center;
+}
+.eyebrow{
+  margin:0 0 20px;
+  font-size:12px;
+  letter-spacing:.5em;
+  padding-left:.5em;
+  color:var(--wine);
+}
+.cover h1{
+  margin:0;
+  font-size:clamp(40px,6.8vw,84px);
+  line-height:1.16;
+  letter-spacing:.14em;
+  padding-left:.14em;
+  font-weight:700;
+}
+.cover-rule{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:14px;
+  width:min(420px,70vw);
+  margin:24px auto 18px;
+  color:var(--gold);
+}
+.cover-rule span{flex:1;height:1px;background:linear-gradient(90deg,transparent,var(--rule))}
+.cover-rule span:last-child{background:linear-gradient(90deg,var(--rule),transparent)}
+.cover-rule i{font-style:normal;font-size:10px;line-height:1}
+.cover .sub{
+  margin:0;
+  font-family:var(--kai);
+  font-size:clamp(15px,2vw,20px);
+  letter-spacing:.28em;
+  padding-left:.28em;
+  color:var(--ink-2);
+}
+.cover-art{
+  width:min(100%,900px);
+  margin:clamp(24px,4vh,40px) auto 0;
+}
+.cover-art figcaption{
+  margin-top:12px;
+  font-size:12px;
+  letter-spacing:.14em;
+  color:var(--ink-3);
+}
+
+/* 章节 */
+.chapter{padding:clamp(40px,7vw,88px) 0 8px}
+.chapter-head{
+  max-width:740px;
+  margin:0 auto clamp(24px,4vw,40px);
+  display:flex;
+  align-items:center;
+  gap:clamp(12px,2.4vw,24px);
+}
+.ch-num{
+  flex:0 0 auto;
+  width:60px;
+  height:60px;
+  border-radius:50%;
+  border:1px solid var(--rule);
+  display:grid;
+  place-items:center;
+  font-family:var(--kai);
+  font-size:26px;
+  line-height:1;
+  color:var(--wine);
+  position:relative;
+  background:radial-gradient(circle at 32% 24%,#fcf7ec,rgba(252,247,236,0) 62%);
+}
+.ch-num::after{
+  content:"";
+  position:absolute;
+  inset:5px;
+  border-radius:50%;
+  border:1px solid rgba(169,133,63,.38);
+}
+.ch-text h2{
+  margin:0;
+  font-size:clamp(25px,3.4vw,36px);
+  line-height:1.28;
+  letter-spacing:.14em;
+  font-weight:700;
+}
+.ch-kicker{
+  margin:8px 0 0;
+  font-size:12.5px;
+  letter-spacing:.18em;
+  color:var(--ink-3);
+}
+.ch-kicker::before{content:"— ";color:var(--gold);letter-spacing:0}
+
+/* 插图 */
+.art{
+  width:min(100%,860px);
+  margin:0 auto clamp(28px,5vw,52px);
+}
+.art figcaption{
+  margin-top:14px;
+  display:flex;
+  justify-content:center;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:6px 14px;
+  font-size:12.5px;
+  letter-spacing:.14em;
+  color:var(--ink-3);
+  text-align:center;
+}
+.art figcaption .no{color:var(--wine);letter-spacing:.14em}
+.art figcaption .cap{color:var(--ink-2)}
+
+/* 正文 */
+.prose{
+  max-width:700px;
+  margin:0 auto;
+  padding:0 clamp(0px,1vw,8px);
+}
+.prose p{
+  margin:0 0 1.05em;
+  text-align:justify;
+  text-justify:inter-ideograph;
+  letter-spacing:.02em;
+  overflow-wrap:break-word;
+}
+.prose p:last-child{margin-bottom:0}
+.prose blockquote{
+  margin:clamp(30px,5vw,48px) auto;
+  padding:22px 16px;
+  border-top:1px solid var(--rule);
+  border-bottom:1px solid var(--rule);
+  text-align:center;
+  font-family:var(--kai);
+  font-size:clamp(20px,2.8vw,28px);
+  line-height:1.6;
+  letter-spacing:.08em;
+  color:var(--navy);
+}
+.prose blockquote cite{
+  display:block;
+  margin-top:10px;
+  font-family:var(--serif);
+  font-style:normal;
+  font-size:12.5px;
+  letter-spacing:.22em;
+  color:var(--ink-3);
+}
+
+/* 版权/说明页脚 */
+.colophon{
+  max-width:700px;
+  margin:clamp(46px,6vw,72px) auto 0;
+  padding:clamp(26px,4vw,40px) 0 clamp(50px,8vw,88px);
+  border-top:1px solid var(--rule);
+  text-align:center;
+  color:var(--ink-3);
+}
+.colophon .fin{
+  margin:0 0 10px;
+  font-family:var(--kai);
+  font-size:15px;
+  letter-spacing:.3em;
+  color:var(--ink-2);
+}
+.colophon p{
+  max-width:600px;
+  margin:0 auto 8px;
+  font-size:13px;
+  line-height:2;
+  letter-spacing:.04em;
+}
+
+/* 窄屏 */
+@media (max-width:720px){
+  body{font-size:16.5px;line-height:1.9}
+  .eyebrow{letter-spacing:.36em;padding-left:.36em}
+  .cover{padding-top:36px}
+  .cover-rule{margin:20px auto 16px}
+  .chapter{padding-top:56px}
+  .chapter-head{align-items:flex-start;gap:14px;margin-bottom:24px}
+  .ch-num{width:50px;height:50px;font-size:22px}
+  .ch-text h2{font-size:24px;letter-spacing:.1em}
+  .ch-kicker{font-size:11.5px;letter-spacing:.12em;line-height:1.7}
+  .art{margin-bottom:30px}
+  .art figcaption{font-size:11.5px;letter-spacing:.1em}
+  .prose blockquote{padding:18px 8px}
+}
+@media (max-width:420px){
+  body{font-size:16px}
+  .cover h1{font-size:36px;letter-spacing:.1em;padding-left:.1em}
+  .cover .sub{letter-spacing:.18em;padding-left:.18em}
+}
+
+/* 打印 */
+@media print{
+  @page{size:A4;margin:14mm}
+  body{
+    background:#fbf6ea !important;
+    font-size:10.2pt;
+    line-height:1.78;
+    -webkit-print-color-adjust:exact;
+    print-color-adjust:exact;
+  }
+  .book{width:100%;max-width:none;padding:0}
+  .cover{min-height:250mm;padding:0;break-after:page}
+  .cover h1{font-size:34pt}
+  .cover-art{width:100%;margin-top:8mm}
+  .frame{padding:2mm;box-shadow:none}
+  .chapter{padding:0;margin:0}
+  .chapter-head{margin-bottom:4mm}
+  .ch-num{width:11mm;height:11mm;font-size:15pt}
+  .ch-text h2{font-size:19pt}
+  .ch-kicker{margin-top:2mm;font-size:8pt}
+  .art{width:94%;margin:4mm auto 5mm;break-inside:avoid}
+  .art figcaption{margin-top:2mm;font-size:7.6pt}
+  .prose{max-width:none;padding:0}
+  .prose p{margin-bottom:.72em}
+  .prose blockquote{margin:4mm auto;padding:3mm 6mm;break-inside:avoid}
+  .colophon{margin-top:4mm;padding:4mm 0 0;break-inside:avoid}
+  .colophon .fin{font-size:10pt}
+  .colophon p{font-size:7.6pt;line-height:1.7}
+}
+</style>
+</head>
+<body>
+<main class="book">
+  <section class="cover" aria-labelledby="cover-title">
+    <p class="eyebrow">读 书 库 · 插 图 本</p>
+    <h1 id="cover-title">书名（替换为插图本标题）</h1>
+    <div class="cover-rule" aria-hidden="true"><span></span><i>◆</i><span></span></div>
+    <p class="sub">章节标题 · 插图本</p>
+    <figure class="cover-art">
+      <div class="frame">
+        <svg viewBox="0 0 900 540" role="img" aria-labelledby="ph-cover-title ph-cover-desc">
+          <title id="ph-cover-title">封面插画占位</title>
+          <desc id="ph-cover-desc">暖纸色的天空与落日，层叠山丘和一座钟楼式塔影。请替换为本章原创场景插画。</desc>
+          <defs>
+            <linearGradient id="ph-cover-sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#faf3e4"/>
+              <stop offset="1" stop-color="#e4cfa9"/>
+            </linearGradient>
+            <clipPath id="ph-cover-clip"><rect x="22" y="22" width="856" height="496"/></clipPath>
+          </defs>
+          <rect width="900" height="540" fill="#e9dcc2"/>
+          <g clip-path="url(#ph-cover-clip)">
+            <rect x="22" y="22" width="856" height="496" fill="url(#ph-cover-sky)"/>
+            <g stroke="#a9853f" stroke-width="2" opacity=".35">
+              <line x1="650" y1="180" x2="742" y2="150"/>
+              <line x1="650" y1="180" x2="752" y2="200"/>
+              <line x1="650" y1="180" x2="700" y2="286"/>
+              <line x1="650" y1="180" x2="592" y2="286"/>
+              <line x1="650" y1="180" x2="552" y2="200"/>
+              <line x1="650" y1="180" x2="570" y2="104"/>
+              <line x1="650" y1="180" x2="650" y2="64"/>
+              <line x1="650" y1="180" x2="724" y2="88"/>
+            </g>
+            <circle cx="650" cy="180" r="64" fill="#d9a765" opacity=".9"/>
+            <circle cx="650" cy="180" r="94" fill="none" stroke="#a9853f" stroke-width="1.5" opacity=".4"/>
+            <path d="M22 366 C 140 322 250 344 360 334 C 470 324 560 300 670 322 C 760 340 820 336 878 320 L878 518 L22 518 Z" fill="#8b9a8d" opacity=".42"/>
+            <g fill="#40566a" opacity=".55">
+              <rect x="120" y="392" width="70" height="58"/>
+              <polygon points="112,392 155,362 198,392"/>
+              <rect x="590" y="386" width="66" height="64"/>
+              <polygon points="582,386 623,356 664,386"/>
+              <rect x="676" y="398" width="100" height="52"/>
+              <polygon points="668,398 726,366 784,398"/>
+            </g>
+            <g>
+              <rect x="404" y="226" width="92" height="242" fill="#22384d"/>
+              <polygon points="450,142 512,228 388,228" fill="#16252c"/>
+              <rect x="446" y="112" width="8" height="36" fill="#a9853f"/>
+              <circle cx="450" cy="106" r="7" fill="#a9853f"/>
+              <rect x="392" y="228" width="116" height="10" fill="#a9853f" opacity=".85"/>
+              <circle cx="450" cy="292" r="34" fill="#f4ecda" stroke="#a9853f" stroke-width="4"/>
+              <circle cx="450" cy="292" r="27" fill="none" stroke="#c8b58e" stroke-width="1.5"/>
+              <path d="M450 292 V 270 M450 292 L 470 302" fill="none" stroke="#22384d" stroke-width="4" stroke-linecap="round"/>
+              <circle cx="450" cy="292" r="4" fill="#8a2e2a"/>
+              <rect x="438" y="352" width="24" height="46" rx="12" fill="#16252c"/>
+              <rect x="444" y="360" width="12" height="26" fill="#d9a765" opacity=".8"/>
+            </g>
+            <g fill="#1d3144">
+              <rect x="60" y="442" width="140" height="80"/>
+              <polygon points="48,442 130,404 212,442"/>
+              <rect x="520" y="448" width="120" height="74"/>
+              <polygon points="510,448 580,412 650,448"/>
+              <rect x="660" y="436" width="150" height="86"/>
+              <polygon points="648,436 735,398 822,436"/>
+              <rect x="830" y="452" width="48" height="70"/>
+              <polygon points="822,452 854,430 886,452"/>
+            </g>
+            <path d="M22 486 C 160 458 300 478 450 468 C 590 458 730 482 878 462 L878 518 L22 518 Z" fill="#16252c"/>
+            <g fill="#d9a765">
+              <rect x="92" y="462" width="9" height="13"/>
+              <rect x="138" y="472" width="9" height="13"/>
+              <rect x="556" y="466" width="9" height="13"/>
+              <rect x="700" y="458" width="9" height="13"/>
+              <rect x="846" y="468" width="8" height="12"/>
+            </g>
+          </g>
+          <rect x="22" y="22" width="856" height="496" fill="none" stroke="#a9853f" stroke-width="3"/>
+          <rect x="10" y="10" width="880" height="520" fill="none" stroke="#c8b58e" stroke-width="1.5"/>
+          <g fill="none" stroke="#a9853f" stroke-width="2.5" stroke-linecap="square">
+            <path d="M34 70 V 34 H 70"/>
+            <path d="M830 34 H 866 V 70"/>
+            <path d="M34 470 V 506 H 70"/>
+            <path d="M830 506 H 866 V 470"/>
+          </g>
+        </svg>
+      </div>
+      <figcaption>封面 · 替换为本章原创场景插画</figcaption>
+    </figure>
+  </section>
+
+  <article class="chapter" aria-labelledby="chapter-title">
+    <header class="chapter-head">
+      <div class="ch-num" aria-hidden="true">壹</div>
+      <div class="ch-text">
+        <h2 id="chapter-title">章节标题（占位）</h2>
+        <p class="ch-kicker">原章标题 / 来源说明</p>
+      </div>
+    </header>
+
+    <figure class="art">
+      <div class="frame">
+        <svg viewBox="0 0 900 540" role="img" aria-labelledby="ph-fig1-title ph-fig1-desc">
+          <title id="ph-fig1-title">场景插图占位一</title>
+          <desc id="ph-fig1-desc">几何化的落日、山丘与一盏灯，作为可替换的内联 SVG 占位。</desc>
+          <defs>
+            <linearGradient id="ph-fig1-bg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#20333f"/>
+              <stop offset="1" stop-color="#16252c"/>
+            </linearGradient>
+            <radialGradient id="ph-fig1-glow" cx="50%" cy="50%" r="50%">
+              <stop offset="0" stop-color="#e9be7c" stop-opacity=".7"/>
+              <stop offset="1" stop-color="#e9be7c" stop-opacity="0"/>
+            </radialGradient>
+            <clipPath id="ph-fig1-clip"><rect x="22" y="22" width="856" height="496"/></clipPath>
+          </defs>
+          <rect width="900" height="540" fill="#e9dcc2"/>
+          <g clip-path="url(#ph-fig1-clip)">
+            <rect x="22" y="22" width="856" height="496" fill="url(#ph-fig1-bg)"/>
+            <circle cx="450" cy="250" r="190" fill="url(#ph-fig1-glow)"/>
+            <circle cx="450" cy="250" r="64" fill="#e9be7c" opacity=".85"/>
+            <path d="M22 420 C 160 372 300 398 450 386 C 600 374 740 402 878 380 L878 518 L22 518 Z" fill="#0f1b22"/>
+            <g>
+              <line x1="450" y1="22" x2="450" y2="96" stroke="#a9853f" stroke-width="3"/>
+              <path d="M414 96 H 486 L 516 140 H 384 Z" fill="#a9853f"/>
+              <circle cx="450" cy="152" r="12" fill="#f6e3b6"/>
+            </g>
+            <g fill="#f4ecda" opacity=".75">
+              <circle cx="130" cy="96" r="2.5"/>
+              <circle cx="230" cy="66" r="2"/>
+              <circle cx="700" cy="90" r="2.5"/>
+              <circle cx="790" cy="150" r="2"/>
+              <circle cx="108" cy="200" r="1.8"/>
+              <circle cx="812" cy="236" r="1.8"/>
+            </g>
+          </g>
+          <rect x="22" y="22" width="856" height="496" fill="none" stroke="#a9853f" stroke-width="3"/>
+          <rect x="10" y="10" width="880" height="520" fill="none" stroke="#c8b58e" stroke-width="1.5"/>
+          <g fill="none" stroke="#a9853f" stroke-width="2.5" stroke-linecap="square">
+            <path d="M34 70 V 34 H 70"/>
+            <path d="M830 34 H 866 V 70"/>
+            <path d="M34 470 V 506 H 70"/>
+            <path d="M830 506 H 866 V 470"/>
+          </g>
+        </svg>
+      </div>
+      <figcaption><span class="no">插图一</span><span class="cap">替换为原创场景插图与中文图注</span></figcaption>
+    </figure>
+
+    <div class="prose">
+      <p>这里放本章正文（占位）。生成时请替换为所选文本的完整正文：每个原始段落对应一个段落元素，不合并、不拆分、不改写。使用译文时，请确认译文已就绪且与原文段落对齐。</p>
+      <p>每章通常放 3–5 幅插图（短章可少）。在正文相关段落之间插入插图块；每幅插图都用一个图形容器包裹内联场景与中文图注。外文章节若尚无译文，先用 readkit-translate 技能翻译并发布，再做插图本。</p>
+      <p>可在此处加入一句原文中的引文；引文必须逐字准确，不要改写。删掉不需要的占位段落与占位插图，保留你实际使用的全部内容。</p>
+    </div>
+  </article>
+
+  <footer class="colophon">
+    <p class="fin">完</p>
+    <p>本页为 dsh-readkit 插图本模板骨架：单文件、内联样式与 SVG，无脚本、无外链。</p>
+    <p>替换占位文本、插图与图注后，用 readkit_illustrate publish 发布到书库。</p>
+  </footer>
+</main>
+</body>
+</html>

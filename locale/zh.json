@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "readkit 读书工具",
-    "description": "把本地书籍拆成可检索的章节，并按费曼法陪你读。readkit 工具负责入库（PDF / EPUB / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2）、全文检索、逐章打印、进度追踪与讲稿生成；readkit_pages 把扫描版 PDF 渲染成图片，由模型直接看图转录，不跑 OCR。右侧栏的「读书库」面板可以直接添加本地书籍（上传后自动入库），并提供书架、章节进度、原文阅读、上下章切换，以及一键新建对话让 AI 帮读当前章节；阅读原文不经过模型、不占上下文。需要本机装有 Python 3 和 readkit，其目录由配置项 root 指定。"
+    "description": "把本地书籍拆成可检索的章节，并按费曼法陪你读。readkit 工具负责入库（PDF / EPUB / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2）、全文检索、逐章打印、进度追踪与讲稿生成；readkit_pages 把扫描版 PDF 渲染成图片，由模型直接看图转录，不跑 OCR。右侧栏的「读书库」面板可以直接添加本地书籍（上传后自动入库），并提供书架、章节进度、原文阅读、顶部和章尾的上下章切换、章节书签、全书搜索与结果跳转，以及一键新建对话让 AI 帮读当前章节；阅读原文不经过模型、不占上下文。新增 readkit_translate / readkit_illustrate 工具与 readkit-translate / readkit-illustrate 运行时技能：可把外文章节译成按段落对齐的简体中文（阅读器支持原文 / 中外对照 / 纯中文翻译），并把章节做成单文件 HTML 插图本供面板内查看。需要本机装有 Python 3 和 readkit，其目录由配置项 root 指定。"
   }
 }

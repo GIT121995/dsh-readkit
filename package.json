@@ -1,8 +1,8 @@
 {
   "name": "dsh-readkit",
-  "version": "0.2.6",
+  "version": "0.3.1",
   "type": "module",
-  "description": "把本地书籍变成可检索的章节，按费曼法陪你读的 DeepSeek Harness 插件：readkit / readkit_pages 工具 + 右侧栏读书库面板。",
+  "description": "把本地书籍变成可检索的章节，按费曼法陪你读的 DeepSeek Harness 插件：readkit / readkit_pages / readkit_translate / readkit_illustrate 工具 + 右侧栏读书库面板（含中文译文、插图本，以及查词/发音、生词本、FSRS 复习、Anki/CSV 导出、难词注释和中英混读；复用 DSH 模型与语音服务）。",
   "license": "SEE LICENSE IN LICENSE",
   "author": "GIT121995",
   "homepage": "https://github.com/GIT121995/dsh-readkit#readme",
@@ -23,7 +23,10 @@
     "feynman",
     "reading",
     "book",
-    "reader"
+    "reader",
+    "learning",
+    "vocabulary",
+    "fsrs"
   ],
   "engines": {
     "dsh": "^0.3.0-rc.2"
@@ -36,6 +39,7 @@
   },
   "files": [
     "index.js",
+    "learning.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -44,10 +48,12 @@
     "LICENSE",
     "readkit/readkit.py",
     "readkit/README.md",
-    "readkit/STUDY.md"
+    "readkit/STUDY.md",
+    "readkit/translate",
+    "readkit/illustrate"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check client.js"
+    "check": "node --check index.js && node --check client.js && node --check learning.js"
   },
   "dsh": {
     "bundle": {

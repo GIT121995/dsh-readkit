@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>守钟人的黄昏 · 插图本</title>
+<meta name="description" content="原创示例短篇《守钟人的黄昏》的插图本：四幅内联 SVG 场景，单文件、无脚本、无外链。">
+<style>
+:root{
+  --paper:#f4ecda;
+  --paper-deep:#e9dcc2;
+  --cream:#fbf6ea;
+  --ink:#1f261f;
+  --ink-2:#4a4b3f;
+  --ink-3:#6d6a58;
+  --navy:#22384d;
+  --wine:#8a2e2a;
+  --gold:#a9853f;
+  --rule:#c8b58e;
+  --serif:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong","SimSun",serif;
+  --kai:"Kaiti SC","STKaiti","KaiTi","楷体","FangSong",serif;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;
+  color:var(--ink);
+  font-family:var(--serif);
+  font-size:18px;
+  line-height:1.95;
+  background:linear-gradient(180deg,#f8f1e2 0%,var(--paper) 42%,#eee2cb 100%);
+}
+svg{display:block;max-width:100%;height:auto}
+figure{margin:0}
+.frame{
+  padding:clamp(5px,1vw,10px);
+  background:var(--cream);
+  box-shadow:0 30px 64px -36px rgba(60,42,14,.5),0 1px 0 rgba(255,255,255,.55) inset;
+}
+.book{
+  width:min(100%,1120px);
+  margin:0 auto;
+  padding:0 clamp(16px,4vw,52px);
+}
+
+/* 封面 */
+.cover{
+  min-height:100svh;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  padding:clamp(44px,7vh,80px) 0 34px;
+  text-align:center;
+}
+.eyebrow{
+  margin:0 0 20px;
+  font-size:12px;
+  letter-spacing:.5em;
+  padding-left:.5em;
+  color:var(--wine);
+}
+.cover h1{
+  margin:0;
+  font-size:clamp(40px,6.8vw,84px);
+  line-height:1.16;
+  letter-spacing:.14em;
+  padding-left:.14em;
+  font-weight:700;
+}
+.cover-rule{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:14px;
+  width:min(420px,70vw);
+  margin:24px auto 18px;
+  color:var(--gold);
+}
+.cover-rule span{flex:1;height:1px;background:linear-gradient(90deg,transparent,var(--rule))}
+.cover-rule span:last-child{background:linear-gradient(90deg,var(--rule),transparent)}
+.cover-rule i{font-style:normal;font-size:10px;line-height:1}
+.cover .sub{
+  margin:0;
+  font-family:var(--kai);
+  font-size:clamp(15px,2vw,20px);
+  letter-spacing:.28em;
+  padding-left:.28em;
+  color:var(--ink-2);
+}
+.cover-art{
+  width:min(100%,900px);
+  margin:clamp(24px,4vh,40px) auto 0;
+}
+.cover-art figcaption{
+  margin-top:12px;
+  font-size:12px;
+  letter-spacing:.14em;
+  color:var(--ink-3);
+}
+
+/* 章节 */
+.chapter{padding:clamp(40px,7vw,88px) 0 8px}
+.chapter-head{
+  max-width:740px;
+  margin:0 auto clamp(24px,4vw,40px);
+  display:flex;
+  align-items:center;
+  gap:clamp(12px,2.4vw,24px);
+}
+.ch-num{
+  flex:0 0 auto;
+  width:60px;
+  height:60px;
+  border-radius:50%;
+  border:1px solid var(--rule);
+  display:grid;
+  place-items:center;
+  font-family:var(--kai);
+  font-size:26px;
+  line-height:1;
+  color:var(--wine);
+  position:relative;
+  background:radial-gradient(circle at 32% 24%,#fcf7ec,rgba(252,247,236,0) 62%);
+}
+.ch-num::after{
+  content:"";
+  position:absolute;
+  inset:5px;
+  border-radius:50%;
+  border:1px solid rgba(169,133,63,.38);
+}
+.ch-text h2{
+  margin:0;
+  font-size:clamp(25px,3.4vw,36px);
+  line-height:1.28;
+  letter-spacing:.14em;
+  font-weight:700;
+}
+.ch-kicker{
+  margin:8px 0 0;
+  font-size:12.5px;
+  letter-spacing:.18em;
+  color:var(--ink-3);
+}
+.ch-kicker::before{content:"— ";color:var(--gold);letter-spacing:0}
+
+/* 插图 */
+.art{
+  width:min(100%,860px);
+  margin:0 auto clamp(28px,5vw,52px);
+}
+.art figcaption{
+  margin-top:14px;
+  display:flex;
+  justify-content:center;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:6px 14px;
+  font-size:12.5px;
+  letter-spacing:.14em;
+  color:var(--ink-3);
+  text-align:center;
+}
+.art figcaption .no{color:var(--wine);letter-spacing:.14em}
+.art figcaption .cap{color:var(--ink-2)}
+
+/* 正文 */
+.prose{
+  max-width:700px;
+  margin:0 auto;
+  padding:0 clamp(0px,1vw,8px);
+}
+.prose p{
+  margin:0 0 1.05em;
+  text-align:justify;
+  text-justify:inter-ideograph;
+  letter-spacing:.02em;
+  overflow-wrap:break-word;
+}
+.prose p:last-child{margin-bottom:0}
+.prose .dropcap{
+  float:left;
+  margin:.08em .14em 0 0;
+  font-family:var(--kai);
+  font-size:3.2em;
+  line-height:.96;
+  color:var(--wine);
+}
+
+/* 说明页脚 */
+.colophon{
+  max-width:700px;
+  margin:clamp(46px,6vw,72px) auto 0;
+  padding:clamp(26px,4vw,40px) 0 clamp(50px,8vw,88px);
+  border-top:1px solid var(--rule);
+  text-align:center;
+  color:var(--ink-3);
+}
+.colophon .fin{
+  margin:0 0 10px;
+  font-family:var(--kai);
+  font-size:15px;
+  letter-spacing:.3em;
+  color:var(--ink-2);
+}
+.colophon p{
+  max-width:600px;
+  margin:0 auto 8px;
+  font-size:13px;
+  line-height:2;
+  letter-spacing:.04em;
+}
+
+/* 窄屏 */
+@media (max-width:720px){
+  body{font-size:16.5px;line-height:1.9}
+  .eyebrow{letter-spacing:.36em;padding-left:.36em}
+  .cover{padding-top:36px}
+  .cover-rule{margin:20px auto 16px}
+  .chapter{padding-top:56px}
+  .chapter-head{align-items:flex-start;gap:14px;margin-bottom:24px}
+  .ch-num{width:50px;height:50px;font-size:22px}
+  .ch-text h2{font-size:24px;letter-spacing:.1em}
+  .ch-kicker{font-size:11.5px;letter-spacing:.12em;line-height:1.7}
+  .art{margin-bottom:30px}
+  .art figcaption{font-size:11.5px;letter-spacing:.1em}
+}
+@media (max-width:420px){
+  body{font-size:16px}
+  .cover h1{font-size:36px;letter-spacing:.1em;padding-left:.1em}
+  .cover .sub{letter-spacing:.18em;padding-left:.18em}
+}
+
+/* 打印 */
+@media print{
+  @page{size:A4;margin:14mm}
+  body{
+    background:#fbf6ea !important;
+    font-size:10.2pt;
+    line-height:1.78;
+    -webkit-print-color-adjust:exact;
+    print-color-adjust:exact;
+  }
+  .book{width:100%;max-width:none;padding:0}
+  .cover{min-height:250mm;padding:0;break-after:page}
+  .cover h1{font-size:34pt}
+  .cover-art{width:100%;margin-top:8mm}
+  .frame{padding:2mm;box-shadow:none}
+  .chapter{padding:0;margin:0}
+  .chapter-head{margin-bottom:4mm}
+  .ch-num{width:11mm;height:11mm;font-size:15pt}
+  .ch-text h2{font-size:19pt}
+  .ch-kicker{margin-top:2mm;font-size:8pt}
+  .art{width:94%;margin:4mm auto 5mm;break-inside:avoid}
+  .art figcaption{margin-top:2mm;font-size:7.6pt}
+  .prose{max-width:none;padding:0}
+  .prose p{margin-bottom:.72em}
+  .colophon{margin-top:4mm;padding:4mm 0 0;break-inside:avoid}
+  .colophon .fin{font-size:10pt}
+  .colophon p{font-size:7.6pt;line-height:1.7}
+}
+</style>
+</head>
+<body>
+<main class="book">
+  <section class="cover" aria-labelledby="cover-title">
+    <p class="eyebrow">读 书 库 · 原 创 示 例</p>
+    <h1 id="cover-title">守钟人的黄昏</h1>
+    <div class="cover-rule" aria-hidden="true"><span></span><i>◆</i><span></span></div>
+    <p class="sub">一则关于时间与手艺的原创短篇</p>
+    <figure class="cover-art">
+      <div class="frame">
+        <svg viewBox="0 0 900 540" role="img" aria-labelledby="fig1-title fig1-desc">
+          <title id="fig1-title">黄昏中的钟楼与小镇</title>
+          <desc id="fig1-desc">暖纸色的天空下，落日挂在钟楼一侧；层层屋顶的剪影铺满画面下方，钟楼的指针指向黄昏。</desc>
+          <defs>
+            <linearGradient id="fig1-sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#faf3e4"/>
+              <stop offset=".6" stop-color="#f0e2c6"/>
+              <stop offset="1" stop-color="#e4cfa9"/>
+            </linearGradient>
+            <radialGradient id="fig1-sun" cx="50%" cy="50%" r="50%">
+              <stop offset="0" stop-color="#e9be7c"/>
+              <stop offset="1" stop-color="#d9a765"/>
+            </radialGradient>
+            <clipPath id="fig1-clip"><rect x="22" y="22" width="856" height="496"/></clipPath>
+          </defs>
+          <rect width="900" height="540" fill="#e9dcc2"/>
+          <g clip-path="url(#fig1-clip)">
+            <rect x="22" y="22" width="856" height="496" fill="url(#fig1-sky)"/>
+            <g stroke="#a9853f" stroke-width="2" opacity=".38">
+              <line x1="652" y1="178" x2="740" y2="150"/>
+              <line x1="652" y1="178" x2="752" y2="200"/>
+              <line x1="652" y1="178" x2="742" y2="250"/>
+              <line x1="652" y1="178" x2="700" y2="290"/>
+              <line x1="652" y1="178" x2="640" y2="300"/>
+              <line x1="652" y1="178" x2="580" y2="280"/>
+              <line x1="652" y1="178" x2="548" y2="230"/>
+              <line x1="652" y1="178" x2="546" y2="160"/>
+              <line x1="652" y1="178" x2="570" y2="100"/>
+              <line x1="652" y1="178" x2="632" y2="60"/>
+              <line x1="652" y1="178" x2="700" y2="70"/>
+            </g>
+            <circle cx="652" cy="178" r="64" fill="url(#fig1-sun)"/>
+            <circle cx="652" cy="178" r="92" fill="none" stroke="#a9853f" stroke-width="1.5" opacity=".4"/>
+            <circle cx="652" cy="178" r="118" fill="none" stroke="#a9853f" stroke-width="1" opacity=".25"/>
+            <g fill="#fbf6ea" opacity=".82">
+              <path d="M120 128 q 28 -24 58 -10 q 24 -20 54 -4 q 28 -6 38 12 h -150 z"/>
+              <path d="M700 96 q 22 -18 46 -8 q 20 -16 44 -2 q 24 -2 32 10 h -122 z" opacity=".7"/>
+              <path d="M410 84 q 18 -14 38 -6 q 16 -12 36 -2 q 20 -2 26 8 h -100 z" opacity=".55"/>
+            </g>
+            <g fill="none" stroke="#2c3a33" stroke-width="2" stroke-linecap="round" opacity=".8">
+              <path d="M250 170 q 9 -9 18 0 q 9 -9 18 0"/>
+              <path d="M296 146 q 7 -7 14 0 q 7 -7 14 0"/>
+              <path d="M206 200 q 6 -6 12 0 q 6 -6 12 0"/>
+            </g>
+            <path d="M22 366 C 140 322 250 344 360 334 C 470 324 560 300 670 322 C 760 340 820 336 878 320 L878 518 L22 518 Z" fill="#8b9a8d" opacity=".42"/>
+            <g fill="#40566a" opacity=".55">
+              <rect x="120" y="392" width="70" height="58"/>
+              <polygon points="112,392 155,362 198,392"/>
+              <rect x="200" y="378" width="56" height="72"/>
+              <polygon points="192,378 228,350 264,378"/>
+              <rect x="270" y="400" width="90" height="50"/>
+              <polygon points="262,400 315,368 368,400"/>
+              <rect x="590" y="386" width="66" height="64"/>
+              <polygon points="582,386 623,356 664,386"/>
+              <rect x="676" y="398" width="100" height="52"/>
+              <polygon points="668,398 726,366 784,398"/>
+              <rect x="790" y="382" width="58" height="68"/>
+              <polygon points="782,382 819,354 856,382"/>
+            </g>
+            <g>
+              <rect x="404" y="226" width="92" height="242" fill="#22384d"/>
+              <rect x="420" y="440" width="60" height="20" fill="#1a2c3b"/>
+              <polygon points="450,142 512,228 388,228" fill="#16252c"/>
+              <rect x="446" y="112" width="8" height="36" fill="#a9853f"/>
+              <circle cx="450" cy="106" r="7" fill="#a9853f"/>
+              <rect x="392" y="228" width="116" height="10" fill="#a9853f" opacity=".85"/>
+              <rect x="398" y="238" width="104" height="6" fill="#2c4154"/>
+              <circle cx="450" cy="292" r="34" fill="#f4ecda" stroke="#a9853f" stroke-width="4"/>
+              <circle cx="450" cy="292" r="27" fill="none" stroke="#c8b58e" stroke-width="1.5"/>
+              <path d="M450 292 V 270 M450 292 L 470 302" fill="none" stroke="#22384d" stroke-width="4" stroke-linecap="round"/>
+              <circle cx="450" cy="292" r="4" fill="#8a2e2a"/>
+              <rect x="438" y="352" width="24" height="46" rx="12" fill="#16252c"/>
+              <rect x="444" y="360" width="12" height="26" fill="#d9a765" opacity=".8"/>
+              <rect x="438" y="412" width="24" height="34" rx="12" fill="#16252c"/>
+              <rect x="392" y="252" width="14" height="160" fill="#22384d"/>
+              <rect x="494" y="252" width="14" height="160" fill="#22384d"/>
+              <polygon points="392,252 406,240 406,412 392,412" fill="#1a2c3b"/>
+              <polygon points="494,252 508,240 508,412 494,412" fill="#1a2c3b"/>
+            </g>
+            <g fill="#1d3144">
+              <rect x="60" y="442" width="140" height="80"/>
+              <polygon points="48,442 130,404 212,442"/>
+              <rect x="214" y="456" width="110" height="66"/>
+              <polygon points="204,456 269,422 334,456"/>
+              <rect x="520" y="448" width="120" height="74"/>
+              <polygon points="510,448 580,412 650,448"/>
+              <rect x="660" y="436" width="150" height="86"/>
+              <polygon points="648,436 735,398 822,436"/>
+              <rect x="830" y="452" width="48" height="70"/>
+              <polygon points="822,452 854,430 886,452"/>
+            </g>
+            <path d="M22 486 C 160 458 300 478 450 468 C 590 458 730 482 878 462 L878 518 L22 518 Z" fill="#16252c"/>
+            <g fill="#d9a765">
+              <rect x="92" y="462" width="9" height="13"/>
+              <rect x="138" y="472" width="9" height="13"/>
+              <rect x="240" y="474" width="8" height="12"/>
+              <rect x="556" y="466" width="9" height="13"/>
+              <rect x="604" y="478" width="9" height="13"/>
+              <rect x="700" y="458" width="9" height="13"/>
+              <rect x="762" y="470" width="9" height="13"/>
+              <rect x="846" y="468" width="8" height="12"/>
+              <rect x="440" y="462" width="9" height="13"/>
+              <rect x="470" y="462" width="9" height="13"/>
+            </g>
+            <g stroke="#2c4154" stroke-width="3" stroke-linecap="round" opacity=".8">
+              <path d="M70 508 q 4 -22 14 -34"/>
+              <path d="M90 512 q 2 -18 10 -28"/>
+              <path d="M830 506 q -6 -20 -16 -30"/>
+              <path d="M852 510 q -4 -18 -12 -26"/>
+            </g>
+          </g>
+          <rect x="22" y="22" width="856" height="496" fill="none" stroke="#a9853f" stroke-width="3"/>
+          <rect x="10" y="10" width="880" height="520" fill="none" stroke="#c8b58e" stroke-width="1.5"/>
+          <g fill="none" stroke="#a9853f" stroke-width="2.5" stroke-linecap="square">
+            <path d="M34 70 V 34 H 70"/>
+            <path d="M830 34 H 866 V 70"/>
+            <path d="M34 470 V 506 H 70"/>
+            <path d="M830 506 H 866 V 470"/>
+          </g>
+          <g fill="#a9853f">
+            <circle cx="34" cy="34" r="3"/>
+            <circle cx="866" cy="34" r="3"/>
+            <circle cx="34" cy="506" r="3"/>
+            <circle cx="866" cy="506" r="3"/>
+          </g>
+        </svg>
+      </div>
+      <figcaption>封面 · 黄昏中的钟楼与小镇（原创矢量场景）</figcaption>
+    </figure>
+  </section>
+
+  <article class="chapter" aria-labelledby="chapter-title">
+    <header class="chapter-head">
+      <div class="ch-num" aria-hidden="true">壹</div>
+      <div class="ch-text">
+        <h2 id="chapter-title">钟楼上的黄昏</h2>
+        <p class="ch-kicker">原创示例 · 小镇钟表匠与徒弟的一个下午</p>
+      </div>
+    </header>
+
+    <div class="prose">
+      <p><span class="dropcap">盖</span>文先生修了一辈子钟。小镇的人说，他的耳朵比钟表的游丝还细，隔着三条街也能听出哪只钟慢了半拍。</p>
+      <p>每天下午四点，他照例提着那只旧皮箱，沿石阶走上钟楼。皮箱里没有值钱的东西，只有螺丝刀、几枚齿轮，还有徒弟小满画的一张钟面草图。</p>
+    </div>
+
+    <figure class="art">
+      <div class="frame">
+        <svg viewBox="0 0 900 540" role="img" aria-labelledby="fig2-title fig2-desc">
+          <title id="fig2-title">灯下修钟的师徒</title>
+          <desc id="fig2-desc">钟表铺的工作台被吊灯照亮，老钟表匠俯身拿着工具，徒弟站在一旁举起一枚齿轮；墙上挂着钟和工具。</desc>
+          <defs>
+            <linearGradient id="fig2-wall" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#20333f"/>
+              <stop offset="1" stop-color="#16252c"/>
+            </linearGradient>
+            <radialGradient id="fig2-lamp" cx="50%" cy="50%" r="50%">
+              <stop offset="0" stop-color="#e9be7c" stop-opacity=".8"/>
+              <stop offset=".55" stop-color="#d9a765" stop-opacity=".3"/>
+              <stop offset="1" stop-color="#d9a765" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="fig2-dusk" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#f6e9cf"/>
+              <stop offset="1" stop-color="#d9b98a"/>
+            </linearGradient>
+            <clipPath id="fig2-clip"><rect x="22" y="22" width="856" height="496"/></clipPath>
+            <g id="fig2-gear">
+              <circle r="26" fill="none" stroke="#a9853f" stroke-width="7"/>
+              <circle r="8" fill="#a9853f"/>
+              <g stroke="#a9853f" stroke-width="6">
+                <line x1="0" y1="-26" x2="0" y2="-36"/>
+                <line x1="0" y1="-26" x2="0" y2="-36" transform="rotate(45)"/>
+                <line x1="0" y1="-26" x2="0" y2="-36" transform="rotate(90)"/>
+                <line x1="0" y1="-26" x2="0" y2="-36" transform="rotate(135)"/>
+                <line x1="0" y1="-26" x2="0" y2="-36" transform="rotate(180)"/>
+                <line x1="0" y1="-26" x2="0" y2="-36" transform="rotate(225)"/>
+                <line x1="0" y1="-26" x2="0" y2="-36" transform="rotate(270)"/>
+                <line x1="0" y1="-26" x2="0" y2="-36" transform="rotate(315)"/>
+              </g>
+              <g fill="none" stroke="#a9853f" stroke-width="2" opacity=".65">
+                <line x1="-18" y1="0" x2="18" y2="0"/>
+                <line x1="0" y1="-18" x2="0" y2="18"/>
+              </g>
+            </g>
+          </defs>
+          <rect width="900" height="540" fill="#e9dcc2"/>
+          <g clip-path="url(#fig2-clip)">
+            <rect x="22" y="22" width="856" height="496" fill="url(#fig2-wall)"/>
+            <g stroke="#2c4154" stroke-width="2" opacity=".8">
+              <path d="M22 100 H 878 M22 460 H 878"/>
+              <path d="M56 100 V 460 M844 100 V 460"/>
+            </g>
+            <g>
+              <rect x="80" y="70" width="240" height="270" fill="#0f1b22"/>
+              <rect x="94" y="84" width="212" height="242" fill="url(#fig2-dusk)"/>
+              <circle cx="246" cy="156" r="34" fill="#d9a765"/>
+              <path d="M94 272 C 140 246 180 258 218 248 C 256 238 284 254 306 246 L306 326 L94 326 Z" fill="#5d6f79"/>
+              <path d="M118 300 L 138 278 L 158 300 L 158 326 L 118 326 Z" fill="#22384d"/>
+              <path d="M196 304 L 222 276 L 248 304 L 248 326 L 196 326 Z" fill="#22384d"/>
+              <path d="M252 300 L 270 284 L 288 300 L 288 326 L 252 326 Z" fill="#22384d"/>
+              <g stroke="#0f1b22" stroke-width="7">
+                <path d="M200 84 V 326 M94 200 H 306"/>
+              </g>
+              <rect x="80" y="70" width="240" height="270" fill="none" stroke="#a9853f" stroke-width="3"/>
+              <path d="M72 62 H 110 C 114 140 104 220 88 300 L 72 300 Z" fill="#8a2e2a" opacity=".85"/>
+              <path d="M328 62 H 290 C 286 140 296 220 312 300 L 328 300 Z" fill="#8a2e2a" opacity=".85"/>
+            </g>
+            <g>
+              <rect x="600" y="140" width="240" height="10" fill="#2c4154"/>
+              <rect x="600" y="140" width="240" height="2" fill="#a9853f"/>
+              <rect x="600" y="300" width="240" height="10" fill="#2c4154"/>
+              <rect x="600" y="300" width="240" height="2" fill="#a9853f"/>
+              <g>
+                <circle cx="650" cy="106" r="34" fill="#f4ecda" stroke="#a9853f" stroke-width="4"/>
+                <circle cx="650" cy="106" r="26" fill="none" stroke="#c8b58e" stroke-width="1.5"/>
+                <path d="M650 106 V 88 M650 106 H 664" fill="none" stroke="#22384d" stroke-width="3.5" stroke-linecap="round"/>
+                <path d="M636 74 h 28 l -4 -10 h -20 z" fill="#a9853f"/>
+              </g>
+              <g>
+                <circle cx="742" cy="112" r="26" fill="#f4ecda" stroke="#a9853f" stroke-width="3.5"/>
+                <path d="M742 112 V 98 M742 112 H 753" fill="none" stroke="#22384d" stroke-width="3" stroke-linecap="round"/>
+                <path d="M732 86 h 20 l -3 -8 h -14 z" fill="#a9853f"/>
+              </g>
+              <g>
+                <rect x="790" y="76" width="44" height="64" rx="3" fill="#2c4154"/>
+                <rect x="802" y="56" width="20" height="22" fill="#a9853f" opacity=".85"/>
+                <circle cx="812" cy="104" r="15" fill="#f4ecda"/>
+                <path d="M812 104 V 94 M812 104 H 820" fill="none" stroke="#22384d" stroke-width="2.5" stroke-linecap="round"/>
+              </g>
+              <g>
+                <circle cx="642" cy="276" r="16" fill="none" stroke="#a9853f" stroke-width="5"/>
+                <circle cx="642" cy="276" r="4" fill="#a9853f"/>
+                <rect x="680" y="244" width="14" height="56" fill="#8a2e2a" opacity=".8"/>
+                <rect x="700" y="250" width="12" height="50" fill="#a9853f" opacity=".8"/>
+                <rect x="718" y="240" width="16" height="60" fill="#2c4154"/>
+                <rect x="742" y="252" width="12" height="48" fill="#c8b58e" opacity=".7"/>
+                <circle cx="810" cy="274" r="22" fill="#f4ecda" stroke="#a9853f" stroke-width="3.5"/>
+                <path d="M810 274 V 258 M810 274 H 824" fill="none" stroke="#22384d" stroke-width="3" stroke-linecap="round"/>
+              </g>
+            </g>
+            <circle cx="450" cy="230" r="240" fill="url(#fig2-lamp)"/>
+            <g>
+              <line x1="450" y1="22" x2="450" y2="86" stroke="#a9853f" stroke-width="3"/>
+              <path d="M410 86 H 490 L 520 132 H 380 Z" fill="#a9853f"/>
+              <path d="M384 132 H 516" stroke="#22384d" stroke-width="5"/>
+              <circle cx="450" cy="146" r="13" fill="#f6e3b6"/>
+              <circle cx="450" cy="146" r="26" fill="#e9be7c" opacity=".3"/>
+            </g>
+            <g>
+              <rect x="60" y="378" width="780" height="26" fill="#2c4154"/>
+              <rect x="60" y="378" width="780" height="4" fill="#a9853f"/>
+              <rect x="70" y="404" width="760" height="92" fill="#16252c"/>
+              <rect x="120" y="404" width="14" height="92" fill="#22384d"/>
+              <rect x="748" y="404" width="14" height="92" fill="#22384d"/>
+              <circle cx="700" cy="360" r="22" fill="#f4ecda" stroke="#a9853f" stroke-width="3"/>
+              <path d="M700 360 V 344 M700 360 H 714" fill="none" stroke="#22384d" stroke-width="3" stroke-linecap="round"/>
+              <use href="#fig2-gear" transform="translate(760 358) scale(0.75)"/>
+              <rect x="610" y="360" width="56" height="6" fill="#c8b58e"/>
+              <rect x="620" y="352" width="6" height="22" fill="#c8b58e"/>
+            </g>
+            <g>
+              <path d="M292 378 C 292 336 306 306 336 300 C 372 294 392 324 394 378 Z" fill="#0d1519"/>
+              <circle cx="334" cy="270" r="26" fill="#0d1519"/>
+              <path d="M304 262 Q 334 232 364 262 Q 350 252 334 252 Q 318 252 304 262 Z" fill="#0d1519"/>
+              <path d="M318 258 H 350" stroke="#a9853f" stroke-width="2" opacity=".55"/>
+              <path d="M322 292 Q 334 304 346 292 Q 340 314 334 316 Q 328 314 322 292 Z" fill="#0d1519"/>
+              <path d="M378 334 Q 420 342 462 360" fill="none" stroke="#0d1519" stroke-width="16" stroke-linecap="round"/>
+              <circle cx="466" cy="362" r="7" fill="#0d1519"/>
+              <path d="M470 362 L 492 352 M470 362 L 492 366" fill="none" stroke="#a9853f" stroke-width="3" stroke-linecap="round"/>
+              <path d="M316 318 Q 334 332 352 318 L 358 378 H 310 Z" fill="#1d3144"/>
+              <path d="M330 322 V 378" stroke="#a9853f" stroke-width="1.5" opacity=".5"/>
+            </g>
+            <g>
+              <path d="M544 378 C 544 344 556 320 580 316 C 608 312 622 338 624 378 Z" fill="#0d1519"/>
+              <circle cx="580" cy="288" r="22" fill="#0d1519"/>
+              <path d="M560 278 Q 580 258 600 278 Q 590 268 580 268 Q 570 268 560 278 Z" fill="#0d1519"/>
+              <path d="M600 280 Q 610 272 614 282" fill="none" stroke="#0d1519" stroke-width="6" stroke-linecap="round"/>
+              <path d="M608 344 Q 630 336 648 324" fill="none" stroke="#0d1519" stroke-width="12" stroke-linecap="round"/>
+              <use href="#fig2-gear" transform="translate(660 316) scale(0.8)"/>
+              <path d="M556 330 L 564 378 M604 330 L 598 378" stroke="#1d3144" stroke-width="3" opacity=".8"/>
+            </g>
+            <rect x="22" y="498" width="856" height="20" fill="#0d1519" opacity=".6"/>
+          </g>
+          <rect x="22" y="22" width="856" height="496" fill="none" stroke="#a9853f" stroke-width="3"/>
+          <rect x="10" y="10" width="880" height="520" fill="none" stroke="#c8b58e" stroke-width="1.5"/>
+          <g fill="none" stroke="#a9853f" stroke-width="2.5" stroke-linecap="square">
+            <path d="M34 70 V 34 H 70"/>
+            <path d="M830 34 H 866 V 70"/>
+            <path d="M34 470 V 506 H 70"/>
+            <path d="M830 506 H 866 V 470"/>
+          </g>
+          <g fill="#a9853f">
+            <circle cx="34" cy="34" r="3"/>
+            <circle cx="866" cy="34" r="3"/>
+            <circle cx="34" cy="506" r="3"/>
+            <circle cx="866" cy="506" r="3"/>
+          </g>
+        </svg>
+      </div>
+      <figcaption><span class="no">插图一</span><span class="cap">灯下修钟的师徒——旧皮箱、齿轮与一张钟面草图（原创矢量场景）</span></figcaption>
+    </figure>
+
+    <div class="prose">
+      <p>小满总问他，钟为什么一定要在黄昏敲响。盖文先生把怀表贴在耳边听完，才慢慢说：“夜里赶路的人，需要知道太阳把今天的账记到了哪一页。”</p>
+      <p>那天风很大，钟摆停在半空。师徒俩在齿轮间点了灯，一寸一寸地把停摆的发条扶回原位。楼下的街灯一盏接一盏亮起来，像有人替他们数着拍子。</p>
+    </div>
+
+    <figure class="art">
+      <div class="frame">
+        <svg viewBox="0 0 900 540" role="img" aria-labelledby="fig3-title fig3-desc">
+          <title id="fig3-title">齿轮间的灯</title>
+          <desc id="fig3-desc">钟楼内部的木质楼梯斜向上延伸，巨大的金色齿轮嵌在暗色墙面；老钟表匠与徒弟提着灯，沿楼梯走向悬钟。</desc>
+          <defs>
+            <linearGradient id="fig3-wall" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#1d3040"/>
+              <stop offset="1" stop-color="#0f1b22"/>
+            </linearGradient>
+            <linearGradient id="fig3-dusk" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#f6e9cf"/>
+              <stop offset="1" stop-color="#d9b98a"/>
+            </linearGradient>
+            <radialGradient id="fig3-glow" cx="50%" cy="50%" r="50%">
+              <stop offset="0" stop-color="#e9be7c" stop-opacity=".85"/>
+              <stop offset=".5" stop-color="#d9a765" stop-opacity=".28"/>
+              <stop offset="1" stop-color="#d9a765" stop-opacity="0"/>
+            </radialGradient>
+            <clipPath id="fig3-clip"><rect x="22" y="22" width="856" height="496"/></clipPath>
+            <g id="fig3-gear">
+              <circle r="34" fill="none" stroke="#a9853f" stroke-width="8"/>
+              <circle r="20" fill="none" stroke="#a9853f" stroke-width="3" opacity=".7"/>
+              <circle r="7" fill="#a9853f"/>
+              <g stroke="#a9853f" stroke-width="7">
+                <line x1="0" y1="-34" x2="0" y2="-46"/>
+                <line x1="0" y1="-34" x2="0" y2="-46" transform="rotate(30)"/>
+                <line x1="0" y1="-34" x2="0" y2="-46" transform="rotate(60)"/>
+                <line x1="0" y1="-34" x2="0" y2="-46" transform="rotate(90)"/>
+                <line x1="0" y1="-34" x2="0" y2="-46" transform="rotate(120)"/>
+                <line x1="0" y1="-34" x2="0" y2="-46" transform="rotate(150)"/>
+                <line x1="0" y1="-34" x2="0" y2="-46" transform="rotate(180)"/>
+                <line x1="0" y1="-34" x2="0" y2="-46" transform="rotate(210)"/>
+                <line x1="0" y1="-34" x2="0" y2="-46" transform="rotate(240)"/>
+                <line x1="0" y1="-34" x2="0" y2="-46" transform="rotate(270)"/>
+                <line x1="0" y1="-34" x2="0" y2="-46" transform="rotate(300)"/>
+                <line x1="0" y1="-34" x2="0" y2="-46" transform="rotate(330)"/>
+              </g>
+              <g fill="none" stroke="#a9853f" stroke-width="3" opacity=".55">
+                <line x1="-26" y1="0" x2="26" y2="0"/>
+                <line x1="0" y1="-26" x2="0" y2="26"/>
+                <line x1="-18" y1="-18" x2="18" y2="18"/>
+                <line x1="-18" y1="18" x2="18" y2="-18"/>
+              </g>
+            </g>
+          </defs>
+          <rect width="900" height="540" fill="#e9dcc2"/>
+          <g clip-path="url(#fig3-clip)">
+            <rect x="22" y="22" width="856" height="496" fill="url(#fig3-wall)"/>
+            <g stroke="#2c4154" stroke-width="4" opacity=".9">
+              <path d="M22 120 H 878 M22 430 H 878"/>
+              <path d="M140 22 V 518 M620 22 V 518"/>
+            </g>
+            <g fill="#22384d" opacity=".7">
+              <rect x="56" y="60" width="20" height="400"/>
+              <rect x="820" y="60" width="20" height="400"/>
+            </g>
+            <g>
+              <path d="M90 400 V 180 Q 90 96 170 80 Q 250 96 250 180 V 400 Z" fill="#0d1519"/>
+              <path d="M104 388 V 184 Q 104 112 170 98 Q 236 112 236 184 V 388 Z" fill="url(#fig3-dusk)"/>
+              <circle cx="196" cy="180" r="26" fill="#d9a765"/>
+              <path d="M104 320 C 140 298 172 306 204 298 C 224 292 232 300 236 298 V 388 H 104 Z" fill="#5d6f79"/>
+              <path d="M124 338 L 144 316 L 164 338 V 388 H 124 Z" fill="#22384d"/>
+              <path d="M180 344 L 202 322 L 224 344 V 388 H 180 Z" fill="#22384d"/>
+              <g stroke="#0d1519" stroke-width="6">
+                <path d="M170 98 V 388 M104 240 H 236"/>
+              </g>
+              <path d="M90 400 V 180 Q 90 96 170 80 Q 250 96 250 180 V 400" fill="none" stroke="#a9853f" stroke-width="3"/>
+              <path d="M70 402 H 270" stroke="#a9853f" stroke-width="4"/>
+            </g>
+            <path d="M110 150 L 760 360 L 760 480 L 110 390 Z" fill="#e9be7c" opacity=".07"/>
+            <use href="#fig3-gear" transform="translate(712 168) scale(1.3)"/>
+            <use href="#fig3-gear" transform="translate(590 238) scale(0.9)"/>
+            <use href="#fig3-gear" transform="translate(408 148) scale(0.6)"/>
+            <g fill="#a9853f" opacity=".75">
+              <rect x="684" y="58" width="10" height="68"/>
+              <rect x="650" y="94" width="160" height="10" rx="4"/>
+            </g>
+            <g>
+              <path d="M520 74 H 540" stroke="#a9853f" stroke-width="6"/>
+              <path d="M498 176 Q 530 96 562 176 Z" fill="#a9853f"/>
+              <path d="M488 176 H 572" stroke="#a9853f" stroke-width="8" stroke-linecap="round"/>
+              <circle cx="530" cy="188" r="9" fill="#8a2e2a"/>
+            </g>
+            <g>
+              <path d="M260 518 V 470 H 318 V 432 H 376 V 394 H 434 V 356 H 492 V 318 H 550 V 280 H 608 V 242 H 666 V 204 H 724 V 166 H 782 V 128 H 840 V 100 H 878 V 518 Z" fill="#16252c"/>
+              <path d="M260 470 H 318 V 432 H 376 V 394 H 434 V 356 H 492 V 318 H 550 V 280 H 608 V 242 H 666 V 204 H 724 V 166 H 782 V 128 H 840 V 100" fill="none" stroke="#a9853f" stroke-width="3" opacity=".7"/>
+              <path d="M260 420 L 782 130" stroke="#2c4154" stroke-width="10"/>
+              <path d="M260 420 L 782 130" stroke="#a9853f" stroke-width="2" opacity=".8"/>
+            </g>
+            <circle cx="528" cy="312" r="86" fill="url(#fig3-glow)"/>
+            <g transform="translate(400 394)">
+              <path d="M-24 0 C -24 -40 -12 -62 6 -66 C 30 -70 44 -44 44 0 Z" fill="#0d1519"/>
+              <circle cx="6" cy="-88" r="17" fill="#0d1519"/>
+              <path d="M-10 -94 Q 6 -110 22 -94 Q 14 -101 6 -101 Q -2 -101 -10 -94 Z" fill="#0d1519"/>
+              <path d="M-4 -78 Q 6 -70 16 -78" fill="none" stroke="#a9853f" stroke-width="2" opacity=".6"/>
+              <path d="M36 -40 Q 56 -34 66 -50" fill="none" stroke="#0d1519" stroke-width="10" stroke-linecap="round"/>
+              <circle cx="68" cy="-52" r="5" fill="#e9be7c"/>
+            </g>
+            <g transform="translate(472 356)">
+              <path d="M-20 0 C -20 -32 -10 -50 4 -54 C 24 -58 36 -36 36 0 Z" fill="#0d1519"/>
+              <circle cx="4" cy="-72" r="15" fill="#0d1519"/>
+              <path d="M-8 -78 Q 4 -92 18 -78 Q 10 -84 4 -84 Q -2 -84 -8 -78 Z" fill="#0d1519"/>
+              <path d="M30 -34 Q 46 -30 54 -42" fill="none" stroke="#0d1519" stroke-width="8" stroke-linecap="round"/>
+              <circle cx="56" cy="-44" r="10" fill="#e9be7c" opacity=".9"/>
+            </g>
+          </g>
+          <rect x="22" y="22" width="856" height="496" fill="none" stroke="#a9853f" stroke-width="3"/>
+          <rect x="10" y="10" width="880" height="520" fill="none" stroke="#c8b58e" stroke-width="1.5"/>
+          <g fill="none" stroke="#a9853f" stroke-width="2.5" stroke-linecap="square">
+            <path d="M34 70 V 34 H 70"/>
+            <path d="M830 34 H 866 V 70"/>
+            <path d="M34 470 V 506 H 70"/>
+            <path d="M830 506 H 866 V 470"/>
+          </g>
+          <g fill="#a9853f">
+            <circle cx="34" cy="34" r="3"/>
+            <circle cx="866" cy="34" r="3"/>
+            <circle cx="34" cy="506" r="3"/>
+            <circle cx="866" cy="506" r="3"/>
+          </g>
+        </svg>
+      </div>
+      <figcaption><span class="no">插图二</span><span class="cap">齿轮间的灯——师徒沿楼梯走向悬钟（原创矢量场景）</span></figcaption>
+    </figure>
+
+    <div class="prose">
+      <p>十一次钟声过后，整座小镇都安静了。小满把新画的钟面装回墙上，指针恰好指向黄昏与夜的分界。</p>
+      <p>盖文先生收拾好皮箱，在楼梯口站了一会儿。他听见钟声越过屋顶，落在每一扇亮着的窗上。钟楼并没有因此更老，反而像刚被人重新上过一次弦。</p>
+    </div>
+
+    <figure class="art">
+      <div class="frame">
+        <svg viewBox="0 0 900 540" role="img" aria-labelledby="fig4-title fig4-desc">
+          <title id="fig4-title">钟声越过屋顶</title>
+          <desc id="fig4-desc">夜色中的小镇屋顶层层铺开，钟楼的轮廓被暖光照亮，金色声波从塔顶向四周扩散；远处亮着几扇窗。</desc>
+          <defs>
+            <linearGradient id="fig4-sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#16252c"/>
+              <stop offset=".55" stop-color="#22384d"/>
+              <stop offset="1" stop-color="#31485c"/>
+            </linearGradient>
+            <radialGradient id="fig4-glow" cx="50%" cy="50%" r="50%">
+              <stop offset="0" stop-color="#e9be7c" stop-opacity=".6"/>
+              <stop offset="1" stop-color="#e9be7c" stop-opacity="0"/>
+            </radialGradient>
+            <clipPath id="fig4-clip"><rect x="22" y="22" width="856" height="496"/></clipPath>
+          </defs>
+          <rect width="900" height="540" fill="#e9dcc2"/>
+          <g clip-path="url(#fig4-clip)">
+            <rect x="22" y="22" width="856" height="496" fill="url(#fig4-sky)"/>
+            <circle cx="690" cy="120" r="52" fill="#e9be7c"/>
+            <circle cx="712" cy="106" r="48" fill="#1a2c35"/>
+            <g fill="#f4ecda" opacity=".8">
+              <circle cx="120" cy="90" r="2.5"/>
+              <circle cx="200" cy="60" r="2"/>
+              <circle cx="300" cy="110" r="2.5"/>
+              <circle cx="440" cy="70" r="2"/>
+              <circle cx="540" cy="130" r="2.5"/>
+              <circle cx="790" cy="70" r="2"/>
+              <circle cx="830" cy="180" r="2"/>
+              <circle cx="100" cy="190" r="1.8"/>
+              <circle cx="370" cy="180" r="1.8"/>
+              <circle cx="620" cy="60" r="1.8"/>
+              <circle cx="260" cy="210" r="1.8"/>
+              <circle cx="760" cy="250" r="1.8"/>
+            </g>
+            <path d="M22 360 C 150 330 260 344 380 350 C 520 356 650 330 878 348 L878 518 L22 518 Z" fill="#1d3144"/>
+            <g fill="none" stroke="#e9be7c" opacity=".6">
+              <circle cx="450" cy="250" r="90" stroke-width="2"/>
+              <circle cx="450" cy="250" r="130" stroke-width="1.8" opacity=".7"/>
+              <circle cx="450" cy="250" r="175" stroke-width="1.5" opacity=".5"/>
+              <circle cx="450" cy="250" r="225" stroke-width="1.2" opacity=".35"/>
+            </g>
+            <circle cx="450" cy="282" r="150" fill="url(#fig4-glow)"/>
+            <g>
+              <rect x="414" y="236" width="72" height="200" fill="#0d1519"/>
+              <polygon points="450,160 500,238 400,238" fill="#0d1519"/>
+              <rect x="446" y="138" width="8" height="30" fill="#a9853f"/>
+              <circle cx="450" cy="132" r="6" fill="#e9be7c"/>
+              <rect x="404" y="238" width="92" height="8" fill="#a9853f" opacity=".8"/>
+              <circle cx="450" cy="282" r="30" fill="#f4ecda" stroke="#e9be7c" stroke-width="4"/>
+              <circle cx="450" cy="282" r="23" fill="none" stroke="#c8b58e" stroke-width="1.5"/>
+              <path d="M450 282 V 264 M450 282 L 466 290" fill="none" stroke="#22384d" stroke-width="3.5" stroke-linecap="round"/>
+              <circle cx="450" cy="282" r="3.5" fill="#8a2e2a"/>
+              <rect x="440" y="342" width="20" height="38" rx="10" fill="#22384d"/>
+              <rect x="446" y="348" width="8" height="22" fill="#e9be7c" opacity=".85"/>
+              <rect x="440" y="398" width="20" height="26" rx="10" fill="#22384d"/>
+              <rect x="400" y="256" width="12" height="130" fill="#0d1519"/>
+              <rect x="488" y="256" width="12" height="130" fill="#0d1519"/>
+            </g>
+            <g fill="#0f1b22">
+              <rect x="60" y="430" width="160" height="88"/>
+              <polygon points="46,430 140,388 234,430"/>
+              <rect x="236" y="448" width="120" height="70"/>
+              <polygon points="226,448 296,410 366,448"/>
+              <rect x="500" y="438" width="120" height="80"/>
+              <polygon points="490,438 560,402 630,438"/>
+              <rect x="650" y="430" width="160" height="88"/>
+              <polygon points="640,430 730,392 820,430"/>
+              <rect x="832" y="450" width="46" height="68"/>
+              <polygon points="824,450 855,428 886,450"/>
+            </g>
+            <g fill="#0f1b22">
+              <rect x="116" y="392" width="18" height="36"/>
+              <rect x="200" y="402" width="16" height="30"/>
+              <rect x="690" y="392" width="18" height="36"/>
+              <rect x="766" y="402" width="16" height="30"/>
+            </g>
+            <g fill="#d9a765">
+              <rect x="94" y="456" width="10" height="14"/>
+              <rect x="146" y="470" width="10" height="14"/>
+              <rect x="190" y="458" width="10" height="14"/>
+              <rect x="264" y="470" width="9" height="12"/>
+              <rect x="310" y="482" width="9" height="12"/>
+              <rect x="536" y="462" width="10" height="14"/>
+              <rect x="580" y="478" width="10" height="14"/>
+              <rect x="686" y="454" width="10" height="14"/>
+              <rect x="742" y="472" width="10" height="14"/>
+              <rect x="786" y="458" width="10" height="14"/>
+              <rect x="846" y="472" width="9" height="12"/>
+              <rect x="430" y="456" width="9" height="13"/>
+              <rect x="462" y="456" width="9" height="13"/>
+            </g>
+            <path d="M22 492 C 170 470 320 486 470 478 C 620 470 740 490 878 474 L878 518 L22 518 Z" fill="#0b1419"/>
+            <g fill="none" stroke="#e9be7c" stroke-width="2" stroke-linecap="round" opacity=".65">
+              <path d="M220 170 q 9 -9 18 0 q 9 -9 18 0"/>
+              <path d="M270 140 q 7 -7 14 0 q 7 -7 14 0"/>
+            </g>
+          </g>
+          <rect x="22" y="22" width="856" height="496" fill="none" stroke="#a9853f" stroke-width="3"/>
+          <rect x="10" y="10" width="880" height="520" fill="none" stroke="#c8b58e" stroke-width="1.5"/>
+          <g fill="none" stroke="#a9853f" stroke-width="2.5" stroke-linecap="square">
+            <path d="M34 70 V 34 H 70"/>
+            <path d="M830 34 H 866 V 70"/>
+            <path d="M34 470 V 506 H 70"/>
+            <path d="M830 506 H 866 V 470"/>
+          </g>
+          <g fill="#a9853f">
+            <circle cx="34" cy="34" r="3"/>
+            <circle cx="866" cy="34" r="3"/>
+            <circle cx="34" cy="506" r="3"/>
+            <circle cx="866" cy="506" r="3"/>
+          </g>
+        </svg>
+      </div>
+      <figcaption><span class="no">插图三</span><span class="cap">钟声越过屋顶，落在亮着的窗上（原创矢量场景）</span></figcaption>
+    </figure>
+  </article>
+
+  <footer class="colophon">
+    <p class="fin">完</p>
+    <p>本页为 dsh-readkit 插图本示例：原创短文《守钟人的黄昏》，人物与地点均属虚构；封面与三幅场景插画均为原创内联 SVG。</p>
+    <p>单文件、无脚本、无外链。可参照本页替换正文与插画，或直接用 readkit_illustrate publish 发布验证。</p>
+  </footer>
+</main>
+</body>
+</html>
