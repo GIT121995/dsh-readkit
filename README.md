@@ -1,6 +1,7 @@
 # dsh-readkit · 读书工具
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![npm](https://img.shields.io/npm/v/dsh-readkit.svg)](https://www.npmjs.com/package/dsh-readkit)
 [![dsh](https://img.shields.io/badge/DSH-plugin-5BE7F0.svg)](https://github.com/deepseek-ai/deepseek-harness)
 
 把书变成**可检索的章节**，按费曼法陪你读——不是让 AI 把书读完讲给你听。
@@ -12,7 +13,10 @@
 要求：DeepSeek Harness `0.3.0-rc.2`、Python 3.10+、`pnpm`（DSH 插件管理依赖）。
 
 ```sh
-# 从 GitHub 安装
+# 从 npm 安装
+dsh plugin --profile web add dsh-readkit
+
+# 或从 GitHub 安装
 dsh plugin --profile web add git+https://github.com/GIT121995/dsh-readkit.git
 
 # 安装 readkit 的 Python 依赖
@@ -20,6 +24,8 @@ pip install pymupdf python-docx beautifulsoup4
 ```
 
 重启 `dsh web` 后，右侧栏出现「读书库」面板。插件自带 `readkit/` 引擎；默认书库在 `readkit/library/`，可以用配置里的 `root` / `library` 指向自己的目录。
+
+通过 npm 安装时，插件包目录可能随升级被替换，建议把 `library` 配置到独立目录（例如 `D:\books\library`），避免书库和阅读进度丢失。
 
 ## 提供的工具
 
