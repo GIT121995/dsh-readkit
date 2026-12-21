@@ -1,5 +1,7 @@
 # readkit 插图本 · 组件与版式手册
 
+**简体中文** | [English](components.en.md)
+
 配合 `page.html`（骨架）与 `example.html`（完整示例）使用。模板目录只读：把需要的 CSS 与 SVG 复制进工作区暂存 HTML，成品必须是**单文件自包含**页面。
 
 ## 1. 发布校验硬规则

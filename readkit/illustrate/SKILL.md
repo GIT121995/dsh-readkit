@@ -1,5 +1,7 @@
 # readkit-illustrate · 章节插图本
 
+**简体中文** | [English](SKILL.en.md)
+
 把 readkit 书库中的一章做成**单文件自包含 HTML 插图本**：内联 CSS 与内联 SVG，无脚本、无外链。发布到书库后，读书库面板可以用带 sandbox 的 iframe 直接阅读，也能在新标签页打开。
 
 插图本是派生文件：原文和 `chapters/` 不动；每个版本单独落盘为 `illustrated/<edition>/index.html` 与 `meta.json`，重复生成不会覆盖旧版本。

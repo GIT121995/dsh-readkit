@@ -1,113 +1,115 @@
-# readkit 引擎（dsh-readkit 内置）
+# readkit engine (bundled with dsh-readkit)
 
-把任何格式的书，变成**能检索、能逐章读、能追进度**的本地库。
+**English** | [简体中文](README.zh.md)
 
-不是"AI 读完给你讲"，而是"AI 把书摊开，你翻到哪页它陪到哪页"。
+Turn books in any format into a **searchable, chapter-by-chapter readable, progress-tracking** local library.
 
-本目录是 [dsh-readkit](../README.md) 的内置引擎，也可以单独作为命令行工具使用。
+It's not "the AI reads the book and explains it to you"; it's "the AI spreads the book open, and stays with you on whatever page you turn to."
+
+This directory is the built-in engine of [dsh-readkit](../README.md), and can also be used standalone as a command-line tool.
 
 ---
 
-## 安装
+## Installation
 
 ```powershell
 pip install pymupdf python-docx beautifulsoup4
 ```
 
-## 三步上手
+## Three-step quick start
 
 ```powershell
 cd <仓库目录>\readkit
 
-# 1. 入库（自动识别格式）
+# 1. Ingest (format detected automatically)
 python readkit.py ingest "C:\path\to\书.epub"
 
-# 2. 生成学习文件（全书地图 / 题库 / 日志）
+# 2. Generate study files (book map / question bank / log)
 python readkit.py init "library/书名"
 
-# 3. 看该读哪章
+# 3. See which chapter to read
 python readkit.py next "library/书名"
 ```
 
-然后打开 `STUDY.md`，照那个循环走。
+Then open `STUDY.md` and follow that loop.
 
 ---
 
-## 支持格式
+## Supported formats
 
-| 格式 | 提取器 | 说明 |
+| Format | Extractor | Notes |
 |---|---|---|
-| `.epub` | 直接解析 spine | 章节边界最准，首选 |
-| `.pdf` | PyMuPDF | 自动去页眉页脚；扫描版会报警 |
-| `.docx` | python-docx + XML 兜底 | 表格、文本框都能拿到 |
-| `.txt` `.md` | 自动识别编码 | utf-8 / gb18030 / big5 |
+| `.epub` | parse the spine directly | most accurate chapter boundaries; preferred |
+| `.pdf` | PyMuPDF | automatically strips headers/footers; warns on scanned PDFs |
+| `.docx` | python-docx + XML fallback | extracts tables and text boxes too |
+| `.txt` `.md` | automatic encoding detection | utf-8 / gb18030 / big5 |
 | `.html` `.htm` | BeautifulSoup | |
-| `.mobi` `.azw3` `.fb2` | MuPDF | 效果不如 epub，建议先转 epub |
+| `.mobi` `.azw3` `.fb2` | MuPDF | worse than epub; convert to epub first |
 
-## 命令
+## Commands
 
-| 命令 | 作用 |
+| Command | What it does |
 |---|---|
-| `ingest <文件> [--out library] [--min-chars 800]` | 提取 + 切章 + 出统计 |
-| `toc <书>` | 列章节和字数 |
-| `stat <书>` | 字数、章数、token 估算、警告 |
-| `search <书> "正则" [-C 2] [--max 40]` | **全书检索，带上下文** |
-| `show <书> <章号\|标题片段> [--head N] [--lang zh]` | 打印一章（可截断）；`--lang zh` 打印该章就绪译文，无译文时报错 |
-| `init <书>` | 生成 INDEX.md / question_bank.md / reading_log.md / notes/ |
-| `progress <书>` | ✅/⬜ 看读到哪了 |
-| `next <书>` | 下一章是哪个 |
-| `feynman <书> [章]` | **生成费曼讲稿**（默认下一章未读的） |
-| `render <pdf> [--pages 1-14]` | **扫描版 → 页面 PNG**，交给多模态模型直接读 |
-| `translate init <书> <章>` | 建立译文草稿记录，返回源文件、段落数、哈希与术语表（JSON） |
-| `translate publish <书> <章> --file <译文.md> [--glossary-file <术语表.md>]` | 校验段落对齐并发布译文，可同时更新术语表（JSON） |
-| `translate list <书>` | 列出译文状态、段落数与 `stale`（JSON） |
-| `illustrate init <书> <章> [--title ...] [--mode story\|explainer] [--style deco-silhouette]` | 新建插图本版本（`05-v1`、`05-v2`…）与 draft meta（JSON） |
-| `illustrate publish <书> <版本> --file <页面.html> [--figures N] [--title ...]` | 校验单文件 HTML 并发布插图本（JSON） |
-| `illustrate list <书>` | 列出所有插图本版本（JSON） |
+| `ingest <文件> [--out library] [--min-chars 800]` | extract + split chapters + output statistics |
+| `toc <书>` | list chapters and character counts |
+| `stat <书>` | character count, chapter count, token estimate, warnings |
+| `search <书> "正则" [-C 2] [--max 40]` | **full-book search with context** |
+| `show <书> <章号\|标题片段> [--head N] [--lang zh]` | print one chapter (optionally truncated); `--lang zh` prints that chapter's ready translation, and errors if there is none |
+| `init <书>` | generate INDEX.md / question_bank.md / reading_log.md / notes/ |
+| `progress <书>` | ✅/⬜ see how far you have read |
+| `next <书>` | which chapter is next |
+| `feynman <书> [章]` | **generate a Feynman explanation** (defaults to the next unread chapter) |
+| `render <pdf> [--pages 1-14]` | **scanned PDF → page PNGs**, for a multimodal model to read directly |
+| `translate init <书> <章>` | create a translation draft record; returns source file, block count, hashes, and glossary (JSON) |
+| `translate publish <书> <章> --file <译文.md> [--glossary-file <术语表.md>]` | validate paragraph alignment and publish the translation; can update the glossary at the same time (JSON) |
+| `translate list <书>` | list translation status, block counts, and `stale` (JSON) |
+| `illustrate init <书> <章> [--title ...] [--mode story\|explainer] [--style deco-silhouette]` | create a new illustrated edition version (`05-v1`, `05-v2`…) and draft meta (JSON) |
+| `illustrate publish <书> <版本> --file <页面.html> [--figures N] [--title ...]` | validate the single-file HTML and publish the illustrated edition (JSON) |
+| `illustrate list <书>` | list all illustrated edition versions (JSON) |
 
-`search` 是最常用的——**带着问题去书里找，比让 AI 通读一遍准得多**，因为返回的是原文。
+`search` is the most-used command — **looking things up in the book with a question in hand is far more accurate than having the AI read the whole thing**, because it returns the original text.
 
-`translate` / `illustrate` 子命令向 stdout 输出一个 JSON 对象，失败以非零退出并在 stderr 说明；`show` 仍直接打印文本。
+`translate` / `illustrate` subcommands print a JSON object to stdout; on failure they exit non-zero and explain on stderr. `show` still prints plain text.
 
-## 输出结构
+## Output structure
 
 ```
 library/<书名>/
-  00_meta.json        # 来源、字数、章节表、警告
+  00_meta.json        # source, character count, chapter table, warnings
   chapters/
     01_前言.md
     02_第一章_记忆术的基础.md
     ...
-  translations/       # 译文（派生文件，不改原文）
+  translations/       # translations (derived files; originals never modified)
     zh/
-      00_translation.json   # 译文 manifest
-      _glossary.md          # 可选术语表
-      05_<章节名>.md         # 与源章节同名的译文
-  illustrated/        # 插图本（派生文件）
+      00_translation.json   # translation manifest
+      _glossary.md          # optional glossary
+      05_<章节名>.md         # translation with the same name as the source chapter
+  illustrated/        # illustrated editions (derived files)
     05-v1/
-      index.html            # 单文件自包含 HTML
-      meta.json             # 版本元数据
-  INDEX.md            # 全书地图（读的时候自己长出来）
+      index.html            # single-file self-contained HTML
+      meta.json             # edition metadata
+  INDEX.md            # book map (grows as you read)
   notes/
     02_第一章_记忆术的基础.md
-  question_bank.md    # 自测题库
-  reading_log.md      # 阅读日志
+  question_bank.md    # self-test question bank
+  reading_log.md      # reading log
 ```
 
-`notes/` 里有 `NN_*.md` 就算这章读过了，`progress` 靠这个追踪。
+`notes/` containing `NN_*.md` means the chapter has been read; `progress` tracks progress from that.
 
-## 译文（translate）
+## Translations (translate)
 
-目标语言固定为简体中文（`zh`），一章一个译文文件，路径为 `translations/zh/<章节文件名>`；原文 `chapters/` 永远不动。
+The target language is fixed to Simplified Chinese (`zh`), with one translation file per chapter at `translations/zh/<章节文件名>`; the original `chapters/` is never modified.
 
-### 段落切分与对齐
+### Paragraph splitting and alignment
 
-- 读入文本后去掉 BOM、统一换行为 `\n`、去首尾空白。
-- 第一个非空行若以 `#` 加至少一个空白开头，记为标题并从正文移除；否则没有标题、保留全文。
-- 正文按一个或多个空行切块，每块 trim、丢弃空块；块内保留原始单换行，`blocks` 就是这些块。
-- 译文文件第一行必须是 `# 中文标题`；标题后的块数必须等于**当前原文**块数且全部非空，否则 `publish` 失败，已有就绪译文和记录不受影响。
+- After reading the text, strip the BOM, normalize line endings to `\n`, and trim leading/trailing whitespace.
+- If the first non-empty line starts with `#` followed by at least one whitespace character, treat it as the title and remove it from the body; otherwise there is no title and the full text is kept.
+- Split the body into blocks on one or more blank lines; trim each block and drop empty blocks; preserve original single newlines within a block; `blocks` are these blocks.
+- The first line of the translation file must be `# 中文标题`; the number of blocks after the title must equal the number of blocks in the **current original** and all blocks must be non-empty, otherwise `publish` fails and existing ready translations and records remain unaffected.
 
-### 译文文件格式
+### Translation file format
 
 ```markdown
 # 中文标题
@@ -117,16 +119,16 @@ library/<书名>/
 第二段译文。
 ```
 
-### 发布、过期与读取
+### Publishing, staleness, and reading
 
-- `translate init` 只读源章并写 manifest 的 draft 记录（不写译文）；已有 `ready` 记录时不会降级。
-- `translate publish` 成功后把暂存文件复制为 `translations/zh/<章节文件名>`，更新 manifest 为 `ready`，记录 `titleZh`、`blocks`、`sourceHash`、`translationHash`、`translatedAt`；传 `--glossary-file` 时复制为 `translations/zh/_glossary.md`。
-- `translate list` 的 `stale` 按 `manifest.sourceHash != 当前章节文件 sha256` 计算；原章变化后需要按新原文重译并重新发布。
-- `show <书> <章> --lang zh` 读取就绪译文并沿用 `--head` 的截断方式；没有就绪译文时非零退出并说明，不会静默回退原文。
+- `translate init` only reads the source chapter and writes a draft record to the manifest (it does not write a translation); an existing `ready` record is never downgraded.
+- After `translate publish` succeeds, the staged file is copied to `translations/zh/<章节文件名>`, the manifest is updated to `ready`, and `titleZh`, `blocks`, `sourceHash`, `translationHash`, and `translatedAt` are recorded; when `--glossary-file` is passed, the file is copied to `translations/zh/_glossary.md`.
+- `translate list` computes `stale` as `manifest.sourceHash != sha256 of the current chapter file`; after the source chapter changes, retranslate from the new source and publish again.
+- `show <书> <章> --lang zh` reads the ready translation and applies `--head` truncation the same way; if there is no ready translation it exits non-zero with an explanation and never silently falls back to the original.
 
 ### manifest
 
-`translations/zh/00_translation.json`：
+`translations/zh/00_translation.json`:
 
 ```json
 {
@@ -148,103 +150,102 @@ library/<书名>/
 }
 ```
 
-### 示例
+### Example
 
 ```powershell
-# 1. 读原章并建立草稿记录，拿到 sourceBlocks、sourceFile、glossaryText
+# 1. Read the source chapter and create the draft record; get sourceBlocks, sourceFile, glossaryText
 python readkit.py translate init library/书名 5
 
-# 2. 在工作区写好 C:\work\zh-05.md（首行 # 中文标题，段落一一对应）
-# 3. 发布；如需更新术语表，先把完整术语表写到 C:\work\glossary.md
+# 2. Write C:\work\zh-05.md in the workspace (first line # 中文标题, paragraphs one-to-one)
+# 3. Publish; to update the glossary, first write the full glossary to C:\work\glossary.md
 python readkit.py translate publish library/书名 5 --file C:\work\zh-05.md --glossary-file C:\work\glossary.md
 
-# 4. 检查状态与过期；读译文
+# 4. Check status and staleness; read the translation
 python readkit.py translate list library/书名
 python readkit.py show library/书名 5 --lang zh
 ```
 
-面向 Agent 的触发条件、质量要求、失败重试与汇报，见 [translate/SKILL.md](translate/SKILL.md)。
+For Agent-facing trigger conditions, quality requirements, retry-on-failure, and reporting, see [translate/SKILL.en.md](translate/SKILL.en.md).
 
-## 插图本（illustrate）
+## Illustrated editions (illustrate)
 
-把一章做成**单文件自包含 HTML**（内联 CSS 与内联 SVG，无脚本、无外链），每个版本独立存放，重复生成不覆盖旧版本。模式：
+Turn a chapter into a **single-file self-contained HTML** (inline CSS and inline SVG, no scripts, no external links); each version is stored separately, and repeated generation never overwrites older versions. Modes:
 
-- `story`（默认）：收录该章完整中文正文 + 3–5 幅原创内联 SVG 场景（短章可少）。
-- `explainer`：概念图、时间线、对照卡等图解，配少量准确引文。
+- `story` (default): includes the chapter's complete Chinese body text + 3–5 original inline SVG scenes (fewer for short chapters).
+- `explainer`: diagrams such as concept maps, timelines, and comparison cards, with a small number of accurate quotations.
 
-### 源文本选择
+### Source text selection
 
-- 该章有 `ready` 译文 → 使用译文（`textSource: "translation"`）；
-- 否则原章按中文字符占比判定为中文 → 使用原文（`textSource: "original"`）；
-- 否则报错，要求先用 `readkit-translate` 技能翻译并发布。
+- If the chapter has a `ready` translation → use the translation (`textSource: "translation"`);
+- otherwise, if the original chapter is judged Chinese by the proportion of Chinese characters → use the original (`textSource: "original"`);
+- otherwise error, requiring it to be translated and published with the `readkit-translate` skill first.
 
-中文判定：统计 CJK 汉字、拉丁字母与日文假名；`cjk >= 20 && cjk >= latin && kana < 10` 记为 `zh`，否则为 `other`。
+Chinese detection: count CJK ideographs, Latin letters, and Japanese kana; `cjk >= 20 && cjk >= latin && kana < 10` means `zh`, otherwise `other`.
 
-### 版本与 meta
+### Versions and meta
 
-- `illustrate init` 生成 `<两位以上章节号>-v<版本号>`，如 `05-v1`、`1187-v1`；同章再次 init 生成 `v2`，旧版本保留。默认 `mode=story`、`style=deco-silhouette`、标题为原章标题。
-- `init` 返回 `edition`、`editionDir`、`chapter`、`chapterTitle`、`title`、`mode`、`style`、`textLang`、`textSource`、`sourceFile`、`sourceHash`、`chapterHash` 与 `templateDir`（指向 `readkit/illustrate/templates`）。
-- 版本目录含 `index.html` 与 `meta.json`；meta 记录 `edition`、`chapterNo`、`chapterTitle`、`title`、`mode`、`style`、`textLang`、`textSource`、`sourceFile`、`sourceHash`、`chapterHash`、`status`、`figures`、`htmlBytes` 与时间。
-- 过期判断：`meta.chapterHash` 或 `meta.sourceHash` 与当前文件哈希不一致（或 `sourceFile` 不存在）即为 `stale`。
+- `illustrate init` generates `<two-or-more-digit chapter number>-v<version>`, such as `05-v1` and `1187-v1`; init again on the same chapter creates `v2` and keeps older versions. Defaults: `mode=story`, `style=deco-silhouette`, and the title is the original chapter title.
+- `init` returns `edition`, `editionDir`, `chapter`, `chapterTitle`, `title`, `mode`, `style`, `textLang`, `textSource`, `sourceFile`, `sourceHash`, `chapterHash`, and `templateDir` (pointing to `readkit/illustrate/templates`).
+- The version directory contains `index.html` and `meta.json`; meta records `edition`, `chapterNo`, `chapterTitle`, `title`, `mode`, `style`, `textLang`, `textSource`, `sourceFile`, `sourceHash`, `chapterHash`, `status`, `figures`, `htmlBytes`, and timestamps.
+- Staleness: if `meta.chapterHash` or `meta.sourceHash` differs from the current file hash (or `sourceFile` does not exist), it is `stale`.
 
-### 发布校验
+### Publish validation
 
-`illustrate publish` 检查：
+`illustrate publish` checks:
 
-- 非空、总大小 ≤ 8 MiB、含 `<html`（大小写不敏感）；
-- 禁止 `<script`、`javascript:`、`<iframe`、`<object`、`<embed`；
-- 禁止外部资源：`src`/`href` 指向 `http://`、`https://` 或 `//`；禁止 CSS `@import`；
-- 通过后复制为 `<版本目录>/index.html`，meta 置 `ready`，写 `figures`（参数优先，否则统计 `<figure` 次数）、`htmlBytes`、`updatedAt` 与当前 `chapterHash`/`sourceHash`。
-- 失败不写 `index.html`、不置 `ready`；已有 ready 版本不受影响。
+- Non-empty, total size ≤ 8 MiB, contains `<html` (case-insensitive);
+- Forbids `<script`, `javascript:`, `<iframe`, `<object`, `<embed`;
+- Forbids external resources: `src`/`href` pointing to `http://`, `https://`, or `//`; forbids CSS `@import`;
+- On success, copies to `<版本目录>/index.html`, sets meta to `ready`, and writes `figures` (the argument takes precedence; otherwise count `<figure` occurrences), `htmlBytes`, `updatedAt`, and the current `chapterHash`/`sourceHash`.
+- On failure, does not write `index.html` and does not set `ready`; existing ready versions remain unaffected.
 
-### 模板套件
+### Template kit
 
-`illustrate/templates/`：
+`illustrate/templates/`:
 
-- `page.html`：单文件骨架（封面 / 章节 / 插图占位、窄栏响应式、打印样式）。
-- `example.html`：原创短篇《守钟人的黄昏》的完整示例，含 4 幅内联 SVG 插图（封面 + 3 幅场景），可直接通过发布校验。
-- `components.md`：可复用 SVG 装饰、画框、人物剪影、齿轮与版式说明。
+- `page.html`: single-file skeleton (cover / chapters / illustration placeholders, narrow-column responsive layout, print styles).
+- `example.html`: a complete example of the original short story *The Clockkeeper's Dusk*, with 4 inline SVG illustrations (cover + 3 scenes); it passes publish validation directly.
+- `components.md`: reusable SVG ornaments, frames, character silhouettes, gears, and layout guidance.
 
-### 示例
+### Example
 
 ```powershell
 python readkit.py illustrate init library/书名 5 --mode story
-# 用返回的 edition、templateDir 在工作区写 C:\work\book-05.html
+# Use the returned edition and templateDir to write C:\work\book-05.html in the workspace
 python readkit.py illustrate publish library/书名 05-v1 --file C:\work\book-05.html
 python readkit.py illustrate list library/书名
 ```
 
-面向 Agent 的流程、视觉一致性与安全边界，见 [illustrate/SKILL.md](illustrate/SKILL.md)。
+For the Agent-facing workflow, visual consistency, and security boundaries, see [illustrate/SKILL.en.md](illustrate/SKILL.en.md).
 
-## 扫描版 PDF：不做 OCR
+## Scanned PDFs: no OCR
 
 ```powershell
 python readkit.py render "扫描版.pdf" --pages 1-14
 ```
 
-把每页渲染成 PNG，然后**直接让多模态模型看图转写**，写成 md 再 `ingest`。
+Render each page to PNG, then **have a multimodal model read the images and transcribe them directly**, write it as markdown, and `ingest` it.
 
-为什么不用 OCR 引擎（RapidOCR / Tesseract / PaddleOCR）：
+Why not use an OCR engine (RapidOCR / Tesseract / PaddleOCR):
 
-| | OCR 引擎 | 模型直接看图 |
+| | OCR engine | Model reads the image directly |
 |---|---|---|
-| 表格 | 拍平成文本流，行列关系丢失 | 保留行列 |
-| 版式（多栏、页眉页脚） | 按检测框顺序拼接，经常串行 | 按语义读 |
-| 图注 / 圈注 / 箭头 | 基本丢失 | 能描述 |
-| 依赖 | 要装引擎、修 C++ 运行库、模型下不动就崩 | 零依赖 |
-| 成本 | 本地免费，慢 | 按图计费 |
+| Tables | flattened into a text stream; row and column relationships are lost | row and column structure is preserved |
+| Layout (multi-column, headers/footers) | concatenated in detection-box order; often interleaved incorrectly | read semantically |
+| Captions / callouts / arrows | mostly lost | can be described |
+| Dependencies | must install an engine and fix C++ runtimes; crashes if models fail to download | zero dependencies |
+| Cost | free locally, but slow | billed per image |
 
-14 页这种量级，看图又准又省事。几百页的书，先用 `render --pages 3` 只读目录，
-再按需读需要的那几章——**和检索式读书一个逻辑：不读完，只读该读的。**
+For something on the scale of 14 pages, reading images is both accurate and easy. For a book with hundreds of pages, first run `render --pages 3` to read only the table of contents, then read only the chapters you need — **the same logic as search-based reading: don't read it all, read only what you need.**
 
-## 调参
+## Tuning
 
-- **切章太碎/太粗**：`ingest --min-chars 400` 合并更积极；`--max-chars 20000` 让每章更小（便于一次读一章）。
-- **PDF 双栏串行**：PyMuPDF 按块输出，串行时改用 `page.get_text("blocks")` 排序——需要时我改。
-- **公式/图表丢失**：纯文本提取拿不到图。技术书建议保留原 PDF，看图和公式时回原文对照。
+- **Chapters too fragmented/too coarse**: `ingest --min-chars 400` merges more aggressively; `--max-chars 20000` makes each chapter smaller (easier to read one chapter at a time).
+- **PDF two-column interleaving**: PyMuPDF outputs per block; when lines interleave, switch to sorting `page.get_text("blocks")` — I can change this if needed.
+- **Formulas/figures lost**: plain-text extraction cannot get images. For technical books, keep the original PDF and refer back to it for figures and formulas.
 
-## 设计原则
+## Design principles
 
-1. **原文优先**：`search` 返回原文，不是摘要——摘要会衰减，原文不会。
-2. **章节落盘**：记忆不在上下文里，在磁盘上。新开一个会话，读 `INDEX.md` 就能接着读，不用重读全书。
-3. **一次一章**：`--max-chars` 保证每章能一次读完，避免上下文太长导致后半段质量下降。
+1. **Original text first**: `search` returns the original text, not a summary — summaries decay; originals do not.
+2. **Chapters persisted to disk**: memory lives on disk, not in the context. Open a new session, read `INDEX.md`, and continue without rereading the whole book.
+3. **One chapter at a time**: `--max-chars` keeps each chapter readable in one pass, avoiding long contexts that degrade quality in the second half.

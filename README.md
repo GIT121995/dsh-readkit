@@ -1,196 +1,198 @@
-# dsh-readkit · 读书工具
+# dsh-readkit · Reading Tools
+
+**English** | [简体中文](README.zh.md)
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/dsh-readkit.svg)](https://www.npmjs.com/package/dsh-readkit)
 [![dsh](https://img.shields.io/badge/DSH-plugin-5BE7F0.svg)](https://github.com/deepseek-ai/deepseek-harness)
 
-把书变成**可检索的章节**，按费曼法陪你读——不是让 AI 把书读完讲给你听。
+Turn books into **searchable chapters** and read them with the Feynman method — not letting the AI read the whole book and summarize it for you.
 
-除了读原文，还可以让 Agent 在对话里把外文章节译成简体中文（原文 / 中外对照 / 纯中文翻译三模式），或把一章做成单文件自包含的插图本。学习层还可以在阅读器里按等级生成难词注释或中英混读，并用生词本、FSRS 复习和 Anki/CSV 导出管理词汇。
+Beyond reading the original text, you can also have the Agent translate a foreign-language chapter into Simplified Chinese in the conversation (original / parallel / Chinese-only modes), or turn a chapter into a single-file self-contained illustrated edition. The learning layer can also generate word glosses by level or mixed Chinese-English text in the reader, and manage vocabulary with a wordbook, FSRS review and Anki/CSV export.
 
-`dsh-readkit` 是 DeepSeek Harness 插件：提供 `readkit`、`readkit_pages`、`readkit_translate`、`readkit_illustrate` 四个模型工具、`readkit-translate` / `readkit-illustrate` 两个运行时技能，以及右侧栏「读书库」面板。学习层（查词/发音、生词本、FSRS 复习、难词注释和中英混读）复用 DSH 的 `llm` / `agentDefaultModel` / `textToSpeech` 服务，不另填 API Key。书库保存在本地磁盘，检索和阅读原文不经过模型、不占上下文；查词和生成只有在你点击时才调用模型。
+`dsh-readkit` is a DeepSeek Harness plugin: it provides four model tools (`readkit`, `readkit_pages`, `readkit_translate`, `readkit_illustrate`), two runtime skills (`readkit-translate` / `readkit-illustrate`), and a "Reading library" panel in the right sidebar. The learning layer (word lookup/pronunciation, wordbook, FSRS review, word glosses and mixed Chinese-English) reuses DSH's `llm` / `agentDefaultModel` / `textToSpeech` services, with no separate API key to fill in. The book library is stored on local disk; search and reading the original text do not go through the model and do not consume context; word lookup and generation only call the model when you click.
 
-## 安装
+## Installation
 
-要求：DeepSeek Harness `0.3.0-rc.2`、Python 3.10+、`pnpm`（DSH 插件管理依赖）。
+Requirements: DeepSeek Harness `0.3.0-rc.2`, Python 3.10+, `pnpm` (a dependency of DSH plugin management).
 
 ```sh
-# 从 npm 安装
+# Install from npm
 dsh plugin --profile web add dsh-readkit
 
-# 或从 GitHub 安装
+# Or install from GitHub
 dsh plugin --profile web add git+https://github.com/GIT121995/dsh-readkit.git
 
-# 安装 readkit 的 Python 依赖
+# Install readkit's Python dependencies
 pip install pymupdf python-docx beautifulsoup4
 ```
 
-重启 `dsh web` 后，右侧栏出现「读书库」面板（学习层同样需要重启到新的 Host/客户端进程后生效）。插件自带 `readkit/` 引擎；默认书库在 `readkit/library/`，可以用配置里的 `root` / `library` 指向自己的目录。
+After restarting `dsh web`, the "Reading library" panel appears in the right sidebar (the learning layer likewise takes effect only after restarting into the new Host/client processes). The plugin ships with the `readkit/` engine; the default book library is at `readkit/library/`, and the `root` / `library` config values can point to your own directories.
 
-通过 npm 安装时，插件包目录可能随升级被替换，建议把 `library` 配置到独立目录（例如 `D:\books\library`），避免书库和阅读进度丢失。
+When installed via npm, the plugin package directory may be replaced during upgrades, so it is recommended to configure `library` to a separate directory (for example `D:\books\library`) to avoid losing the book library and reading progress.
 
-## 提供的工具
+## Provided tools
 
-**`readkit`** — 一个工具，八种动作：
+**`readkit`** — one tool, eight actions:
 
-| action | 作用 |
+| action | Purpose |
 |---|---|
-| `ingest` | 把 PDF / EPUB / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2 入库并切章 |
-| `toc` / `stat` | 列章节、看字数与 token 估算 |
-| `search` | 全书正则检索，返回**原文 + 所在章节 + 行号** |
-| `show` | 打印一章（默认截断 8000 字）；可选 `lang: "zh"` 读该章就绪译文，没有译文时报错而不是回退原文 |
-| `progress` / `next` | 读到哪了、下一章是哪章 |
-| `feynman` | 生成费曼讲稿模板（三条禁令 + 验收判据） |
+| `ingest` | Ingest and split into chapters: PDF / EPUB / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2 |
+| `toc` / `stat` | List chapters, word count and token estimate |
+| `search` | Full-book regular expression search, returning **the original text + chapter + line number** |
+| `show` | Print one chapter (truncated to 8000 characters by default); optional `lang: "zh"` reads that chapter's ready translation, and raises an error instead of falling back to the original when no translation exists |
+| `progress` / `next` | Where you are and which chapter is next |
+| `feynman` | Generate a Feynman explanation draft template (three prohibitions + acceptance criteria) |
 
-**`readkit_pages`** — 把扫描版 PDF 渲染成 PNG，返回图片的绝对路径，由模型直接看图转录。**不做 OCR**：表格、目录层级、版式都保得住。
+**`readkit_pages`** — renders scanned PDFs to PNG and returns absolute image paths so the model can transcribe by viewing the images directly. **No OCR**: tables, table-of-contents hierarchy and layout are all preserved.
 
-**`readkit_translate`** — 把外文章节译成简体中文，按段落对齐后落盘（参数：`action`、`book`、`chapter`、`file`、`glossaryFile`）：
+**`readkit_translate`** — translates a foreign-language chapter into Simplified Chinese, aligns it by paragraph and writes it to disk (parameters: `action`, `book`, `chapter`, `file`, `glossaryFile`):
 
-| action | 作用 |
+| action | Purpose |
 |---|---|
-| `init` | 读取源章、写 draft 记录，返回源文件、段落数、哈希、术语表与已有译文信息 |
-| `publish` | 校验标题、段落数与空段后写入译文并更新 manifest；可同时用 `glossaryFile` 更新术语表 |
-| `list` | 列出各章译文状态、段落数与 `stale`（原章变化后为 true） |
+| `init` | Reads the source chapter and writes a draft record, returning the source file, paragraph count, hashes, glossary and existing translation information |
+| `publish` | Validates the title, paragraph count and empty paragraphs, then writes the translation and updates the manifest; the glossary can also be updated via `glossaryFile` |
+| `list` | Lists each chapter's translation status, paragraph count and `stale` (true after the source chapter changes) |
 
-**`readkit_illustrate`** — 把一章做成单文件 HTML 插图本，版本化落盘（参数：`action`、`book`、`chapter`、`edition`、`file`、`title`、`mode`、`style`、`figures`）：
+**`readkit_illustrate`** — turns a chapter into a single-file HTML illustrated edition, versioned on disk (parameters: `action`, `book`, `chapter`, `edition`, `file`, `title`, `mode`, `style`, `figures`):
 
-| action | 作用 |
+| action | Purpose |
 |---|---|
-| `init` | 新建版本（`05-v1`、`05-v2`…），返回版本号、源文本类型与模板目录；`mode` 只接受 `story` / `explainer` |
-| `publish` | 校验单文件 HTML 后写入 `index.html` 并置为就绪；`figures` 省略时统计 `<figure` 出现次数 |
-| `list` | 列出所有版本（含 draft）及状态 |
+| `init` | Creates a new edition (`05-v1`, `05-v2`, …), returning the edition id, source text type and template directory; `mode` only accepts `story` / `explainer` |
+| `publish` | Validates the single-file HTML, writes `index.html` and marks it ready; when `figures` is omitted, counts `<figure` occurrences |
+| `list` | Lists all editions (including drafts) and their status |
 
-两个工具调用内置引擎，返回与 `readkit.py` 一致的 JSON 文本。生成由 Agent 在普通对话中完成：新对话加载运行时技能 `readkit-translate` / `readkit-illustrate`，按技能与模板写暂存文件后调用 `publish`。
+Both tools invoke the built-in engine and return JSON text consistent with `readkit.py`. Generation is done by the Agent in a normal conversation: in a new conversation, load the runtime skill `readkit-translate` / `readkit-illustrate`, write a staging file following the skill and templates, then call `publish`.
 
-## 右侧栏「读书库」面板
+## "Reading library" panel in the right sidebar
 
-刷新页面后，右侧栏出现「读书库」卡片。点开后：
+After refreshing the page, a "Reading library" card appears in the right sidebar. Click it to see:
 
-- **书架**：每本书一行，显示 `已读/总章数` 和进度条
-- **目录**：点书名展开章节，✅/⬜ 标已读，右侧是字数
-- **原文**：点章节直接在面板里读，**不经过模型、不占上下文、不花 token**
-- **上一章 / 下一章**：顶部和章尾都提供切换按钮，首尾章按钮自动禁用
-- **书签**：阅读器中一键添加/移除当前章节书签（记录阅读位置）；目录视图列出书签，点击跳回对应章节和位置
-- **全书搜索与跳转**：目录视图输入关键词检索全书，结果带章节、行号和上下文；点击结果直接打开对应章节并滚动高亮到匹配文字。章节文本在首次打开书后缓存在内存中，重复搜索只扫内存
-- **返回目录定位**：点「← 目录」返回时，目录自动滚动到并高亮刚才读的章节
-- **问问 AI**：在某一章点「问问 AI」，在当前工作区新建一个对话并发送“帮读这一章”的提示；新对话用 `readkit` 工具按需读取原文，不把整章塞进提示
-- **译文三模式**：章节有就绪且段落对齐的译文后，阅读器出现「原文 / 中外对照 / 纯中文翻译」切换；对照逐段成对，纯中文只显示译文。段落数对不上时不提供对照并给出提示，原文变化导致译文过期时也会提示
-- **译成中文**：外文章节没有译文时显示该按钮，沿用「问问 AI」的新对话机制，提示里带 `readkit-translate`、书目录和章号；生成完成后点刷新查看译文
-- **插图本**：没有插图本时显示「做成插图本」，已有就绪版本时显示「看插图本」。已有版本在面板内用带 `sandbox` 的 iframe 只读展示，也可在新标签页打开；目录会标记已有插图本的章节
-- **刷新**：新对话生成完成后点刷新按钮，重新拉取章节译文与插图本列表
-- **添加书籍**：点面板右上角「添加书籍」，选择本地 EPUB / PDF / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2（≤ 50 MB）
-  - Host 端保存临时文件并调用 `readkit.py ingest`，成功后自动刷新书架、展开新书
-  - 导入失败和扫描版 PDF 等提示按界面语言显示在面板里
-  - 同名书再次导入会覆盖原有章节
+- **Shelf**: one row per book, showing `read/total chapters` and a progress bar
+- **Table of contents**: click a book title to expand chapters; ✅/⬜ marks read status and the word count is on the right
+- **Original text**: click a chapter to read it directly in the panel — **it does not go through the model, does not consume context, and does not spend tokens**
+- **Previous / next chapter**: switch buttons are provided at both the top and the end of a chapter; the buttons are automatically disabled at the first/last chapter
+- **Bookmarks**: add/remove a bookmark for the current chapter in one click in the reader (records the reading position); the table-of-contents view lists bookmarks, and clicking one jumps back to the corresponding chapter and position
+- **Full-book search and jump**: enter keywords in the table-of-contents view to search the whole book; results carry chapter, line number and context; clicking a result opens that chapter and scrolls to and highlights the matched text. Chapter text is cached in memory after a book is first opened, so repeated searches only scan memory
+- **Return to the TOC position**: when you click "← Table of contents" to go back, the table of contents automatically scrolls to and highlights the chapter you were reading
+- **Ask AI**: click "Ask AI" on a chapter to open a new conversation in the current workspace and send a "help me read this chapter" prompt; the new conversation uses the `readkit` tool to read the original text on demand instead of stuffing the whole chapter into the prompt
+- **Three translation modes**: once a chapter has a ready, paragraph-aligned translation, the reader shows an "Original / Parallel / Chinese-only" switch; parallel shows paragraphs in pairs, and Chinese-only shows only the translation. When the paragraph counts do not match, parallel is unavailable and a hint is shown; when the original changed and the translation is stale, a hint is also shown
+- **Translate to Chinese**: shown for foreign-language chapters without a translation; reuses the same new-conversation mechanism as "Ask AI", with `readkit-translate`, the book directory and chapter number in the prompt; after generation completes, click Refresh to view the translation
+- **Illustrated edition**: shows "Make illustrated edition" when none exists, or "View illustrated edition" when a ready edition exists. Existing editions are displayed read-only in the panel in a `sandbox` iframe, and can also be opened in a new tab; the table of contents marks chapters that have an illustrated edition
+- **Refresh**: after a new conversation finishes generating, click the Refresh button to re-fetch chapter translations and the illustrated editions list
+- **Add book**: click "Add book" in the top-right corner of the panel and choose a local EPUB / PDF / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2 (≤ 50 MB)
+  - The Host saves a temporary file and calls `readkit.py ingest`; on success the shelf refreshes automatically and the new book is expanded
+  - Import failures and scanned-PDF hints are shown in the panel in the UI language
+  - Importing a book with the same name again overwrites the existing chapters
 
-书架、目录和原文来自只读接口 `GET /readkit/api/{books,book,chapter}`，直接读 `library/` 下的文件。全书搜索走 `GET /readkit/api/search?id=<书名>&q=<关键词>`，书签走 `GET / POST / DELETE /readkit/api/bookmarks`，书签保存在 `<library>/.readkit/bookmarks.json`。添加书籍走 `POST /readkit/api/import?name=<文件名>`，需要当前 Web 登录态。
+The shelf, table of contents and original text come from the read-only API `GET /readkit/api/{books,book,chapter}`, which reads files under `library/` directly. Full-book search uses `GET /readkit/api/search?id=<book name>&q=<keyword>`, bookmarks use `GET / POST / DELETE /readkit/api/bookmarks` and are stored in `<library>/.readkit/bookmarks.json`. Adding a book uses `POST /readkit/api/import?name=<file name>` and requires the current Web login session.
 
-面板仍以“看和翻”为主；学习层的查词和生成只有在你明确点击时才调用 DSH 模型；讲解、判卷、出题仍然留在对话里。
+The panel still focuses on "viewing and flipping"; the learning layer's word lookup and generation only call the DSH model when you explicitly click; explanations, grading and quizzes still stay in the conversation.
 
-译文与插图本都是派生文件。**书签和搜索始终按原文定位**：译文阅读模式下不显示书签按钮，点击搜索命中会切回原文模式高亮；原文与 `chapters/` 永不被改动。
+Translations and illustrated editions are derived files. **Bookmarks and search are always located by the original text**: the bookmark button is hidden in translation reading mode, and clicking a search hit switches back to original mode to highlight it; the original text and `chapters/` are never modified.
 
-## 译文与插图本
+## Translations and illustrated editions
 
-### 工作流
+### Workflow
 
-在面板点「译成中文」/「做成插图本」，或直接在对话里说“把第 5 章译成中文”“把第 5 章做成插图本”。生成由 Agent 在普通对话中完成：
+Click "Translate to Chinese" / "Make illustrated edition" in the panel, or simply say in the conversation "translate chapter 5 into Chinese" / "make chapter 5 an illustrated edition". Generation is done by the Agent in a normal conversation:
 
-1. **读正文**：`readkit` 的 `show` 读原章；读就绪译文用 `lang: "zh"`（CLI：`show ... --lang zh`）。大章调大 `head` 读全。
-2. **翻译**（外文章节）：`readkit_translate` 的 `init` 取源文件、段落数与术语表；在工作区写暂存 Markdown（首行 `# 中文标题`，正文块与原文段落一一对应）；`publish` 校验段落对齐后落盘。术语表通过 `publish` 的 `glossaryFile` 更新。
-3. **插图本**：外文先用 `readkit-translate` 技能译好并发布（没有译文时 `illustrate init` 会报错）；`readkit_illustrate` 的 `init` 返回 `edition`、`textLang`、`sourceFile` 与 `templateDir`；按 `page.html` / `example.html` / `components.md` 在工作区写单文件 HTML（`story` 或 `explainer`），`publish` 校验后落盘。
-4. 回到面板点**刷新**即可查看。重复做插图本会得到新版本（`05-v2`…），不覆盖旧版本。
+1. **Read the text**: use `readkit`'s `show` to read the original chapter; to read a ready translation use `lang: "zh"` (CLI: `show ... --lang zh`). For large chapters, increase `head` to read it all.
+2. **Translate** (foreign-language chapters): `readkit_translate`'s `init` gets the source file, paragraph count and glossary; write a staging Markdown file in the workspace (first line `# Chinese title`, body blocks corresponding one-to-one to the source paragraphs); `publish` validates paragraph alignment and writes it to disk. Update the glossary via `glossaryFile` in `publish`.
+3. **Illustrated edition**: for foreign text, first translate and publish with the `readkit-translate` skill (`illustrate init` raises an error when there is no translation); `readkit_illustrate`'s `init` returns `edition`, `textLang`, `sourceFile` and `templateDir`; write a single-file HTML in the workspace following `page.html` / `example.html` / `components.md` (`story` or `explainer`), and `publish` validates it and writes it to disk.
+4. Go back to the panel and click **Refresh** to view it. Making an illustrated edition again creates a new edition (`05-v2`…), without overwriting old editions.
 
-### 存储结构
+### Storage layout
 
 ```text
-library/<书名>/
+library/<book name>/
   00_meta.json
-  chapters/                         # 原文，永不改动
+  chapters/                         # original text, never modified
   translations/
     zh/
-      00_translation.json           # manifest：status、titleZh、blocks、sourceHash、translationHash…
-      _glossary.md                  # 可选术语表
-      05_<章节名>.md                 # 与源章节同名的译文
+      00_translation.json           # manifest: status, titleZh, blocks, sourceHash, translationHash…
+      _glossary.md                  # optional glossary
+      05_<chapter name>.md          # translation with the same name as the source chapter
   illustrated/
     05-v1/
-      index.html                    # 单文件插图本
-      meta.json                     # edition、title、mode、style、textSource、sourceHash、chapterHash、status、figures…
+      index.html                    # single-file illustrated edition
+      meta.json                     # edition, title, mode, style, textSource, sourceHash, chapterHash, status, figures…
     05-v2/ …
 ```
 
-### 接口与安全
+### API and security
 
-- 章节接口 `GET /readkit/api/chapter`：保留 `{no,title,chars,text}`，新增 `language`、`blocks`、`translation`；`translation` 含 `title`、`status`、`blocks`、`aligned`、`stale` 等，缺失或损坏时为 `null`。
-- 插图本接口：`GET /readkit/api/illustrated?id=<书名>` 列出就绪版本与查看 URL；`GET /readkit/editions?id=<书名>&edition=<版本>` 只读返回 HTML，响应带 `Content-Security-Policy`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`，拒绝路径穿越、草稿版本与非法输入。
-- 译文发布校验：文件存在、首行有标题、译文块数等于当前原文块数、全部块非空；失败不会覆盖已有就绪译文或记录。
-- 插图本发布校验：非空、≤ 8 MiB、含 `<html`；禁止 `<script`、`javascript:`、`<iframe`、`<object`、`<embed`；禁止外部 `src`/`href`（`http(s)://` 或 `//`）与 CSS `@import`。失败不写 `index.html`、不置就绪，旧版本不受影响。
-- 生成的 HTML 视为不可信内容：只读路由带 CSP，面板内用 `sandbox` iframe 展示；脚本本身也会被发布校验拒绝。
-- 两个新工具与 `readkit` 一样只调用本地 `readkit.py`；书库只读接口拒绝路径穿越，不会读取书库外文件。
+- Chapter API `GET /readkit/api/chapter`: keeps `{no,title,chars,text}` and adds `language`, `blocks`, `translation`; `translation` contains `title`, `status`, `blocks`, `aligned`, `stale`, etc., and is `null` when missing or corrupted.
+- Illustrated edition API: `GET /readkit/api/illustrated?id=<book name>` lists ready editions and the viewing URL; `GET /readkit/editions?id=<book name>&edition=<edition>` returns the HTML read-only, with `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer` response headers, and rejects path traversal, draft editions and invalid input.
+- Translation publish validation: the file exists, the first line has a title, the number of translation blocks equals the current number of source blocks, and every block is non-empty; on failure it does not overwrite an existing ready translation or record.
+- Illustrated edition publish validation: non-empty, ≤ 8 MiB, contains `<html`; forbids `<script`, `javascript:`, `<iframe`, `<object`, `<embed`; forbids external `src`/`href` (`http(s)://` or `//`) and CSS `@import`. On failure it does not write `index.html` or mark it ready, and old editions are unaffected.
+- Generated HTML is treated as untrusted content: the read-only route carries CSP and the panel displays it in a `sandbox` iframe; scripts themselves are also rejected by publish validation.
+- Like `readkit`, the two new tools only call the local `readkit.py`; the read-only book library API rejects path traversal and never reads files outside the book library.
 
-### 技能与模板
+### Skills and templates
 
-- `readkit-translate` 技能：`readkit/translate/SKILL.md`（何时用、流程、段落对齐与术语表、失败重试与汇报）。
-- `readkit-illustrate` 技能：`readkit/illustrate/SKILL.md`（`story` / `explainer`、模板用法、视觉一致性与安全边界）。
-- 模板套件：`readkit/illustrate/templates/page.html`（骨架）、`example.html`（原创完整示例）、`components.md`（SVG 与版式组件）。
-- 两个技能在插件加载时注册到 DSH 技能服务，新对话可按技能名加载。
+- `readkit-translate` skill: `readkit/translate/SKILL.en.md` (when to use, workflow, paragraph alignment and glossary, failure retry and reporting).
+- `readkit-illustrate` skill: `readkit/illustrate/SKILL.en.md` (`story` / `explainer`, template usage, visual consistency and security boundaries).
+- Template kit: `readkit/illustrate/templates/page.html` (skeleton), `example.html` (complete original example), `components.md` (SVG and layout components; English manual: `components.en.md`).
+- Both skills are registered with the DSH skill service when the plugin loads, and can be loaded by name in a new conversation.
 
-## 学习层：查词、发音与学习阅读
+## Learning layer: word lookup, pronunciation and study reading
 
-读书库吸收了本地混读插件的学习闭环，并把“难词注释 / 中英混读”做成面板内的学习阅读模式。**不新增模型工具或技能**（仍是上面的 4 个工具、2 个技能）；模型和语音复用 DSH Host 的服务，**不需要另填 API Key**，也不读取 mixread 的 key 或启动它的服务。
+The Reading library absorbs the learning loop of the local mixed-reading plugin and turns "word glosses / mixed Chinese-English" into a study reading mode inside the panel. **No new model tools or skills are added** (still the 4 tools and 2 skills above); models and speech reuse DSH Host services, **no separate API key is needed**, and it does not read mixread's key or start its services.
 
-### 查词、发音、生词本与复习
+### Word lookup, pronunciation, wordbook and review
 
-- **查词**：在原文 `<pre>` 中双击/选中一个英文词或短语，或在学习视图点标记，弹出词卡：音标、词性、中文释义、例句、例句释义、口诀。查词结果按单词小写缓存，同一个词第二次不重复调用模型；可在词卡里把词加入生词本。
-- **发音**：优先调用 DSH Host 的 `textToSpeech` 服务，把 PCM 包装为 WAV 并缓存到 `<library>/.readkit/tts/`；服务不可用、未就绪或合成失败时自动回退浏览器 `speechSynthesis`（完全失败时不阻断查词）。
-- **生词本**：查词时可一键收藏；按英文词去重，支持删除、持久化与导出。保存时记录来源书/章、原句和例句。
-- **FSRS-4.5 复习**：面板内“复习”按到期时间列出最多 30 张卡，正面用例句挖空目标词（不直接显示答案），点“显示答案”后显示英文、中文、例句、口诀和四档评分（重来/困难/一般/简单）及间隔预览；统计到期数、新词数和下一到期时间。首次评分 1 也计一次 lapse（相对 mixread 的简化差异）。
-- **导出**：生词本可导出 Anki（`#separator:tab`、`#html:true`、`#deck:readkit 生词`）和 CSV；均带 UTF-8 BOM，字段做 HTML/CSV 转义。CSV 中以 `=`、`+`、`-`、`@` 开头的字段会自动加 `'` 前缀，避免被电子表格当作公式执行。导出只读，不调用模型。
-- **生词/复习入口**：面板顶部常驻“生词本 / 复习”按钮，关闭后回到原来的书架/章节/阅读位置。旧书签与搜索仍只按原文定位，不会被学习数据改写。
+- **Word lookup**: double-click/select an English word or phrase in the original `<pre>`, or click a marker in the learning view, to open a word card: phonetic transcription, part of speech, Chinese definition, example sentence, example sentence translation and mnemonic. Lookup results are cached by lowercase word, so the same word does not call the model a second time; you can add the word to the wordbook from the card.
+- **Pronunciation**: prefers DSH Host's `textToSpeech` service, wraps PCM as WAV and caches it in `<library>/.readkit/tts/`; when the service is unavailable, not ready or synthesis fails, it automatically falls back to browser `speechSynthesis` (a total failure does not block word lookup).
+- **Wordbook**: one-click save while looking up a word; deduplicated by English word, supporting deletion, persistence and export. Saving records the source book/chapter, original sentence and example sentence.
+- **FSRS-4.5 review**: "Review" in the panel lists up to 30 cards ordered by due time; the front cloze-deletes the target word in the example sentence (without revealing the answer directly); after clicking "Show answer" it shows the English word, Chinese definition, example sentence, mnemonic and four rating buttons (Again / Hard / Good / Easy) plus interval previews; statistics cover due count, new word count and next due time. The first rating of 1 also counts as one lapse (a simplification compared with mixread).
+- **Export**: the wordbook can be exported to Anki (`#separator:tab`, `#html:true`, `#deck:readkit 生词`) and CSV; both carry a UTF-8 BOM, and fields are HTML/CSV escaped. In CSV, fields starting with `=`, `+`, `-`, `@` are automatically prefixed with `'` to prevent spreadsheets from executing them as formulas. Export is read-only and does not call the model.
+- **Wordbook / review entry**: the "Wordbook / Review" buttons stay at the top of the panel; closing them returns to the previous shelf/chapter/reading position. Old bookmarks and search are still located only by the original text and are not rewritten by learning data.
 
-### 难词注释与中英混读
+### Word glosses and mixed Chinese-English reading
 
-在章节阅读器点“学习”打开：
+Open it by clicking "Study" in the chapter reader:
 
-- **难词注释**（英文原书）：按所选等级只给超纲词/短语加 `[[原词|中文释义]]` 标记，原文一字不改；Host 会校验去掉标记后与原文逐字一致，不合格的块回退为原文块并提示。
-- **中英混读**（中文底本）：优先使用本章就绪的中文译文，没有就绪译文时若是中文原书则用原书；不修改原文或译文文件；按等级与替换比例把部分中文实词替换为 `[[English|原中文]]`；还原标记后必须与底本中文逐字一致。英文原书没有中文译文时需先翻译。
-- **等级与比例**：等级 A2（入门）/ B1（进阶）/ B2（中高）/ C1（高级）/ 高考 / 四级 / 六级 / 考研，默认 B1；中英混读比例 5%–30%，默认 12%（只对混读生效，注释忽略比例）。
-- **缓存与失败处理**：模型按源文件内容哈希缓存结果（原文/译文变了自动失效）；按约 1500 字分组、组间并发最多 2、每组最多重试 2 次。模型输出漂移、格式不对或没有替换时，校验失败的块回退底本；混读整章 0 替换则报错且不缓存。部分回退会在界面显示警告。
-- **只有点击才生成**：打开学习视图只读取配置；只有点“生成”才调用模型。查词同样只由双击/点击触发。
+- **Word glosses** (English originals): at the selected level, only out-of-vocabulary words/phrases get `[[original word|Chinese definition]]` markers, with the original text unchanged character for character; the Host verifies that removing the markers yields the original text character for character, and blocks that fail fall back to the original block with a warning.
+- **Mixed Chinese-English** (Chinese base text): prefers the chapter's ready Chinese translation; if there is no ready translation and the book is originally Chinese, uses the original book; does not modify the original or translation files; replaces some Chinese content words with `[[English|original Chinese]]` according to level and replacement ratio; after restoring the markers it must be character-for-character identical to the Chinese base text. English originals without a Chinese translation must be translated first.
+- **Levels and ratio**: levels A2 (elementary) / B1 (intermediate) / B2 (upper-intermediate) / C1 (advanced) / Gaokao / CET-4 / CET-6 / Kaoyan (postgraduate entrance exam), default B1; mixed Chinese-English ratio 5%–30%, default 12% (applies only to mixed reading; word glosses ignore the ratio).
+- **Caching and failure handling**: the model caches results by source-file content hash (invalidated automatically when the original/translation changes); grouped into chunks of about 1500 characters, with at most 2 concurrent groups and at most 2 retries per group. If the model output drifts, is badly formatted or makes no replacements, blocks that fail validation fall back to the base text; if a mixed-reading chapter has 0 replacements, an error is raised and nothing is cached. Partial fallback shows a warning in the UI.
+- **Generation only on click**: opening the study view only reads configuration; the model is called only when you click "Generate". Word lookup is likewise triggered only by double-click/click.
 
-### 数据、接口与安全
+### Data, API and security
 
-- 学习数据只写 `<library>/.readkit/`（`<library>` 是书库根目录，与各书目录并列；不写进书目录，也不动 `chapters/`、`translations/`、`illustrated/`）：`learning.json`（生词与 FSRS 状态）、`learning-cache.json`（查词/生成缓存与 TTS 索引）、`tts/<sha256>.wav`。旧 `bookmarks.json` 和旧书签不受影响；原文不改。
-- 新 HTTP 接口：`GET/POST/DELETE /readkit/api/learning`，用 `action=config|lookup|vocab|review|generate|tts|export` 分发；不改变 `/readkit/api` 的旧接口。
-- 校验与安全：拒绝路径穿越、非法书章、非法方法、非法输入和超大请求体；模型输出只当文本渲染（不执行其中的 HTML/脚本），导出做转义并对 CSV 公式注入加前缀防护；不把上游模型/语音服务的原始错误文本返回浏览器，避免凭据或内部堆栈泄露；服务缺失时插件仍能加载。
-- 并发安全：生词/复习/缓存写采用进程内按文件串行化加临时文件重命名，避免并发请求丢更新。
-- 生词数据 fail-closed：`learning.json` 缺失时视为空生词本；已存在但损坏或读取失败时返回错误并保留原文件，不会在一次新增词时用空数据覆盖旧生词；缓存解析损坏可安全重建。
+- Learning data is written only to `<library>/.readkit/` (`<library>` is the book library root, alongside each book's directory; not inside book directories, and `chapters/`, `translations/`, `illustrated/` are untouched): `learning.json` (wordbook and FSRS state), `learning-cache.json` (lookup/generation cache and TTS index), `tts/<sha256>.wav`. The old `bookmarks.json` and old bookmarks are unaffected; the original text is unchanged.
+- New HTTP API: `GET/POST/DELETE /readkit/api/learning`, dispatched with `action=config|lookup|vocab|review|generate|tts|export`; it does not change legacy `/readkit/api` endpoints.
+- Validation and security: rejects path traversal, invalid book/chapter, invalid methods, invalid input and oversized request bodies; model output is rendered only as text (HTML/scripts in it are not executed), export is escaped and CSV formula injection is prefixed; raw error text from upstream model/speech services is not returned to the browser, avoiding leakage of credentials or internal stacks; the plugin still loads when services are missing.
+- Concurrency safety: wordbook/review/cache writes use in-process per-file serialization plus temp-file rename to avoid lost updates under concurrent requests.
+- Wordbook data is fail-closed: a missing `learning.json` is treated as an empty wordbook; if it exists but is corrupted or fails to read, an error is returned and the original file is preserved, so a single added word never overwrites old words with empty data; corrupted cache parses can be safely rebuilt.
 
-### DSH 服务依赖与验证状态
+### DSH service dependencies and verification status
 
-- **模型**：使用 DSH Host 可选服务 `llm` 的 `llm.stream`，provider/model 取自 `agentDefaultModel.currentSelection()`；不把 llm/agentDefaultModel 加入必需 inject；没有服务时 config 显示不可用，查词/生成给出清晰错误。模型调用成本计入 DSH 的模型用量/计费；插件不另配密钥，也不直接调用外部模型 HTTP。
-- **语音**：使用 DSH Host 可选服务 `textToSpeech` 的 snapshot/resolve/synthesize；provider 需要 ready，仅接受 pcm-s16le 并在 Host 包装 WAV；不可用时回退浏览器 speechSynthesis。
-- **验证状态与限制**：当前 3080 上运行的 DSH Web 是旧进程、不会热加载本插件更新，需重启 `dsh web` 后才能在界面使用；真实 DSH 模型与语音服务在本进程中尚未验证。本次实现验收使用与 DSH 服务契约一致的测试替身（假 llm/agentDefaultModel/textToSpeech），并在本地演示书库上用真实读取/生成流程跑通学习层；真实模型/TTS 链路待重启后验证，验证结果应记录在后续验收/发布说明中。
+- **Model**: uses the optional DSH Host service `llm`'s `llm.stream`, with provider/model taken from `agentDefaultModel.currentSelection()`; before calling, `resolveModelInfo` reads model metadata and selects the lowest supported reasoning effort (DeepSeek is `off`), to avoid the default high reasoning consuming the entire output budget and leaving no body text. llm/agentDefaultModel are not added to required inject; when the service is missing, config shows unavailable and lookup/generation give a clear error. Model call cost is counted in DSH model usage/billing; the plugin does not configure its own key and does not directly call external model HTTP.
+- **Speech**: uses the optional DSH Host service `textToSpeech`'s snapshot/resolve/synthesize; the provider must be ready, only accepts pcm-s16le and wraps WAV in the Host; when unavailable it falls back to browser speechSynthesis.
+- **Verification status and limitations**: Host code changes take effect only after re-applying this plugin in DSH (Plugin Manager or restart `dsh web`); refreshing only the browser loads only the new client script. This instance has re-applied the plugin and verified that real `llm` (deepseek-official / deepseek-flash) word lookup and real chapter mixed Chinese-English generation succeed; the current instance does not provide the `textToSpeech` service, so pronunciation falls back to browser speechSynthesis. The remaining acceptance uses test doubles consistent with the DSH service contract (fake llm/agentDefaultModel/textToSpeech) to run the learning layer through on a local demo book library, without using test doubles to access the real network.
 
-## 配置
+## Configuration
 
 ```yaml
 - id: readkit
   name: dsh-readkit
   config:
     python: python
-    # root: D:\books\readkit-engine   # 含 readkit.py 的目录；默认是插件自带的 readkit/
-    # library: D:\books\library        # 默认 <root>/library
+    # root: D:\books\readkit-engine   # directory containing readkit.py; defaults to the readkit/ bundled with the plugin
+    # library: D:\books\library        # default <root>/library
 ```
 
-- `root`：含 `readkit.py` 的目录；默认是插件包内的 `readkit/`
-- `python`：Python 解释器名或绝对路径，默认 `python`
-- `library`：书库目录；默认 `<root>/library`
+- `root`: directory containing `readkit.py`; defaults to the `readkit/` inside the plugin package
+- `python`: Python interpreter name or absolute path, default `python`
+- `library`: book library directory; default `<root>/library`
 
-## 命令行引擎
+## Command-line engine
 
-插件内置的 `readkit.py` 也可以单独使用，完整命令和输出结构见 [readkit/README.md](readkit/README.md)；读书协议见 [readkit/STUDY.md](readkit/STUDY.md)；译文与插图本技能见 [readkit/translate/SKILL.md](readkit/translate/SKILL.md)、[readkit/illustrate/SKILL.md](readkit/illustrate/SKILL.md)。
+The plugin's built-in `readkit.py` can also be used standalone; for full commands and output structure see [readkit/README.md](readkit/README.md); for the reading protocol see [readkit/STUDY.md](readkit/STUDY.md); for the translation and illustrated edition skills see [readkit/translate/SKILL.en.md](readkit/translate/SKILL.en.md), [readkit/illustrate/SKILL.en.md](readkit/illustrate/SKILL.en.md).
 
-常用命令：
+Common commands:
 
 ```powershell
 python readkit/readkit.py ingest "C:\path\to\book.epub"
@@ -202,7 +204,7 @@ python readkit/readkit.py feynman library/书名 5
 python readkit/readkit.py render "扫描版.pdf" --pages 1-14
 ```
 
-译文与插图本：
+Translations and illustrated editions:
 
 ```powershell
 python readkit/readkit.py translate init    library/书名 5
@@ -213,29 +215,29 @@ python readkit/readkit.py illustrate publish library/书名 05-v1 --file C:\path
 python readkit/readkit.py illustrate list    library/书名
 ```
 
-新命令向 stdout 输出 JSON。
+The new commands output JSON to stdout.
 
-## 设计约束
+## Design constraints
 
-- **检索优先**：`search` 返回原文而不是摘要，因为摘要会衰减、原文不会。
-- **一次一章**：`show` 默认截断，避免把整本书塞进上下文导致后半段质量下降。
-- **文件系统是书架**：章节落盘在 `library/<书名>/chapters/`，新会话读 `INDEX.md` 就能接着读。
-- **派生文件不动原文**：译文与插图本分别落在 `translations/` 与 `illustrated/`，原文 `chapters/` 永远只读；书签、搜索仍按原文定位。
+- **Search first**: `search` returns the original text rather than a summary, because summaries decay and the original does not.
+- **One chapter at a time**: `show` truncates by default, to avoid stuffing a whole book into the context and degrading the quality of later parts.
+- **The file system is the bookshelf**: chapters are written to `library/<book name>/chapters/`, and a new conversation can read `INDEX.md` and continue reading.
+- **Derived files do not touch the original**: translations and illustrated editions go to `translations/` and `illustrated/` respectively; the original `chapters/` is always read-only; bookmarks and search are still located by the original text.
 
-## 限制
+## Limitations
 
-- 插件只负责调用本地 `readkit.py`；工具本身不含解析逻辑，`root` 配错会直接报错。
-- 扫描页渲染后需要模型逐页看图，页数多时按需选页（`pages` 参数），不要整本渲染。
-- 加密 PDF、纯图片 DOCX 可能提取不到文字，`ingest` 会给出警告。
-- 译文与插图本目前只支持单章、简体中文（`zh`）；没有整本批量、PDF 导出或生图 API。
-- 译文/插图本的生成在「新对话」里进行：面板只发起对话，不轮询结果，完成后需要点刷新；模型调用成本计入该对话。学习层的查词/注释/混读则通过 DSH Host 的模型服务在点击时直接调用，成本计入 DSH 模型用量，没有自动重试；插件不读取外部 API Key。
-- 原文变化（重新入库或手动编辑）后译文/插图本会被判定为过期（`stale`），需要重译或重做并重新发布；插图本每次重新生成开新版本，旧版本保留。
-- 书签与搜索仍按原文定位；译文模式下不显示书签按钮，搜索命中会切回原文模式。
-- 学习层只支持单章：难词注释只对非中文原文章节启用；中英混读需要本章就绪中文译文或中文原书；不预生成、不后台轮询，生成和查词都只在用户操作时发生。真实 DSH 模型/语音服务需重启后验证；当前验收用契约替身。
-- 书库 GET 接口只读且不允许路径穿越；上传接口要求 Web 登录态，文件名只保留 basename、扩展名走白名单，临时文件保存在 `root/.imports/` 并在入库后清理。学习层新增的写接口只写 `<library>/.readkit/`，同样不允许路径穿越和非法输入。
-- 服务默认只监听 `127.0.0.1`；如果把 host 改成局域网地址，这些接口也会一起暴露。
-- 插件依赖本机 `python`（Python 3.10+）和 `pymupdf`、`python-docx`、`beautifulsoup4`。
+- The plugin is only responsible for invoking the local `readkit.py`; the tool itself contains no parsing logic, and a wrong `root` raises an error directly.
+- After scanned pages are rendered, the model must view each page image; when there are many pages, select pages as needed (the `pages` parameter) instead of rendering the whole book.
+- Encrypted PDFs and image-only DOCX files may yield no extractable text; `ingest` gives a warning.
+- Translations and illustrated editions currently support single chapters and Simplified Chinese (`zh`) only; there is no whole-book batching, PDF export or image-generation API.
+- Translation/illustrated edition generation happens in a "new conversation": the panel only starts the conversation and does not poll for results, so you need to click Refresh when done; model call cost is counted in that conversation. The learning layer's lookup/glosses/mixed reading instead call the DSH Host model service directly on click; cost is counted in DSH model usage, with no automatic retry; the plugin does not read external API keys.
+- When the original changes (re-ingested or manually edited), translations/illustrated editions are marked stale (`stale`) and must be re-translated or redone and republished; each regeneration of an illustrated edition opens a new edition while old editions are kept.
+- Bookmarks and search are still located by the original text; the bookmark button is hidden in translation mode, and a search hit switches back to original mode.
+- The learning layer supports single chapters only: word glosses are enabled only for non-Chinese original chapters; mixed Chinese-English needs a ready Chinese translation of the chapter or a Chinese original book; there is no pre-generation and no background polling — generation and lookup happen only on user action. Real DSH models have been verified; pronunciation falls back to browser speech when `textToSpeech` is unavailable; automated acceptance uses contract test doubles.
+- Book library GET endpoints are read-only and do not allow path traversal; the upload endpoint requires the Web login session, the file name keeps only the basename, extensions go through a whitelist, and temporary files are stored in `root/.imports/` and cleaned up after ingestion. The learning layer's new write endpoints only write `<library>/.readkit/`, likewise disallowing path traversal and invalid input.
+- The service listens only on `127.0.0.1` by default; if you change host to a LAN address, these endpoints are exposed as well.
+- The plugin depends on local `python` (Python 3.10+) and `pymupdf`, `python-docx`, `beautifulsoup4`.
 
 ## License
 
-本项目采用 **MITNC-1.0（MIT + NO CLAUDE）**，source-available（非 OSI 开源许可）。详见 [LICENSE](LICENSE)，背景见 [the-shop/mitnc](https://github.com/the-shop/mitnc)。
+This project uses **MITNC-1.0 (MIT + NO CLAUDE)**, source-available (not an OSI open-source license). See [LICENSE](LICENSE) for details, and [the-shop/mitnc](https://github.com/the-shop/mitnc) for background.

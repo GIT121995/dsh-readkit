@@ -1,5 +1,7 @@
 # readkit-translate · 章节中文翻译
 
+**简体中文** | [English](SKILL.en.md)
+
 把 readkit 书库里的**外文章节**译成**简体中文**，按段落与原文一一对齐后发布。译文是派生文件：原文和 `chapters/` 永远不动；读书库面板据此提供「原文 / 中外对照 / 纯中文翻译」三种阅读模式。
 
 > **先翻译，再插图**：外文章节没有就绪译文时，`readkit_illustrate init` 会报错拒绝。要做插图本，先用本技能完成翻译并 `publish`，再使用 `readkit-illustrate` 技能。

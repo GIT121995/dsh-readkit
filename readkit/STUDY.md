@@ -1,141 +1,143 @@
-# 读书协议（费曼版）
+# Reading Protocol (Feynman Edition)
 
-> 判据只有一条：**讲给一个不懂的人听，他能自己举出一个你没举过的例子。**
-> 讲得顺不算，点头不算，笔记抄得整齐更不算。
+**English** | [简体中文](STUDY.zh.md)
 
----
-
-## 核心改动：产出是讲稿，不是笔记
-
-笔记证明你**读过**，讲稿证明你**懂了**。两者可以毫无关系。
-
-所以每章读完，交付物是 `notes/NN_讲稿_*.md`，而不是"知识点摘抄"。
-
-## 三条禁令
-
-讲稿里出现任意一条，这章就算没懂，回去重读：
-
-1. **不许使用原文措辞** —— 出现成句的原文，就是背下来了
-2. **术语第一次出现必须先用大白话解释** —— 不能先甩名词再解释
-3. **必须有一个自己的类比或例子** —— 书里的例子不算，那是作者的
-
-这三条不是道德要求，是**检测手段**。你会立刻发现自己哪几段只能复述。
+> There is only one criterion: **explain it to someone who doesn't understand, and they can come up with an example you didn't give.**
+> Speaking smoothly doesn't count; nodding doesn't count; neatly copied notes count even less.
 
 ---
 
-## 为什么"讲明白"很难被自我确认
+## The core change: the deliverable is an explanation, not notes
 
-因为大部分时候我们检验的是**流畅度**，不是**理解**。流畅来自熟悉，不来自掌握。
+Notes prove you **read** it; an explanation proves you **understood** it. The two can be completely unrelated.
 
-真正有效的判据是"听众能预测"：
+So after finishing each chapter, the deliverable is `notes/NN_讲稿_*.md`, not a "knowledge-point summary".
 
-| 听众的反应 | 说明 |
+## Three prohibitions
+
+If any one of these appears in your explanation, you haven't understood the chapter — go back and reread:
+
+1. **Do not use the original wording** — a sentence lifted from the original means you memorized it
+2. **The first time a term appears, explain it in plain language first** — don't drop the jargon and then explain
+3. **You must have your own analogy or example** — examples from the book don't count; those are the author's
+
+These three are not moral requirements; they are **detection tools**. You will immediately notice which paragraphs you can only parrot.
+
+---
+
+## Why "explaining clearly" is hard to self-confirm
+
+Because most of the time what we test is **fluency**, not **understanding**. Fluency comes from familiarity, not mastery.
+
+The truly effective criterion is "the listener can predict":
+
+| Listener's reaction | What it means |
 |---|---|
-| 能自己举一个你没举过的例子 | ✅ 真懂 |
-| 能指出一个你没覆盖的情形 | ✅ 真懂 |
-| 能说出"那如果……呢"并且问在点上 | ✅ 真懂 |
-| 只能说"有道理""懂了" | ❌ 你只是讲得顺 |
+| Can come up with an example you didn't give | ✅ genuinely understood |
+| Can point out a case you didn't cover | ✅ genuinely understood |
+| Can say "What if…?" and ask the right question | ✅ genuinely understood |
+| Can only say "Makes sense" or "Got it" | ❌ you just spoke smoothly |
 
-**所以：听众的质量决定检验的质量。** 会点头的听众 = 零信息量。
+**Therefore: the quality of the listener determines the quality of the test.** A listener who nods = zero information.
 
 ---
 
-## 三种听众，检验三件不同的事
+## Three kinds of listeners test three different things
 
-| 听众 | 检验什么 | 讲法要求 |
+| Listener | What it tests | Speaking requirement |
 |---|---|---|
-| **外行**（完全没读过） | 你是真懂还是在背术语 | 不许用任何未解释的行话 |
-| **挑刺者** | 你知不知道这套东西的**边界** | 必须能说出"什么时候不成立" |
-| **应用者** | 能不能迁移到新场景 | 给一个书里没有的场景，你现场解 |
+| **Layperson** (has never read it) | whether you truly understand or are reciting terminology | no unexplained jargon allowed |
+| **Critic** | whether you know the **boundaries** of this material | must be able to say "when it doesn't hold" |
+| **Applier** | whether you can transfer it to new scenarios | give a scenario not in the book, and you solve it on the spot |
 
-同一章讲过这三种人，才算真的拿下。
+Only after explaining the same chapter to all three have you truly mastered it.
 
 ---
 
-## 四步循环
+## The four-step loop
 
-### 0. 建地图（全书一次）
+### 0. Build the map (once per book)
 
 ```
-这本书要解决的核心问题是什么？作者给的答案是什么？他在反对谁？
-各章分别承担什么任务？读之前我需要先搞懂哪 5 个概念？
-最可能让我放弃的是第几章，为什么？
+What core question does this book address? What answer does the author give? Who is the author arguing against?
+What task does each chapter carry? Which 5 concepts must I understand before reading?
+Which chapter is most likely to make me give up, and why?
 ```
 
-写进 `INDEX.md`。这步不求摘要，求的是**你带着问题进去**。
+Write it into `INDEX.md`. This step is not about producing a summary; it's about **entering with questions in mind**.
 
-### 1. 读一章
+### 1. Read a chapter
 
 ```powershell
-python readkit.py next   "library/书名"      # 下一章是哪章
-python readkit.py show   "library/书名" 5    # 打印第 5 章
+python readkit.py next   "library/书名"      # which chapter is next
+python readkit.py show   "library/书名" 5    # print chapter 5
 ```
 
-遇到术语立刻单独问，别攒。
+When you hit a term, ask about it immediately and separately; don't save them up.
 
-### 2. 写讲稿
+### 2. Write the explanation
 
 ```powershell
 python readkit.py feynman "library/书名" 5
 ```
 
-会生成讲稿模板，含三条禁令、预计提问、以及"我卡住的地方"。
+Generates an explanation template with the three prohibitions, anticipated questions, and "where I got stuck".
 
-**卡住的地方比学到的地方更值钱**——那是这一章对你个人的真实增量。
+**Where you got stuck is worth more than what you learned** — that is this chapter's real personal gain for you.
 
-### 3. 讲 → 卡 → 回原文 → 再讲
+### 3. Explain → get stuck → return to the original → explain again
 
-这一圈才是学习真正发生的地方。
+This loop is where learning actually happens.
 
-讲的时候录音，转成文字（微信语音转文字 / 系统听写都行）。卡壳的两三处，回原文重读那一段，再讲一遍。
+Record yourself while explaining and transcribe it (WeChat voice-to-text or system dictation both work). For the two or three places where you get stuck, reread that passage in the original and explain it again.
 
-**不要跳过录音。** 脑子里"讲一遍"会骗你——你会自动跳过所有没想清楚的地方，而录音不会。
+**Do not skip recording.** Explaining "in your head" will fool you — you will automatically skip everything you haven't figured out, while a recording won't.
 
-### 4. 判卷（这一节最关键）
+### 4. Grade (this section is the most important)
 
-把讲稿或转写稿发给我，我按下面三件事判，**不夸你**：
+Send me the explanation or transcript, and I will grade it on the following three things, **without flattering you**:
 
-1. **复述**：我用我的话复述"我以为你说了什么"——我和你的差异，就是你的表述漏洞
-2. **找洞**：以完全外行的身份，提 3 个你没回答的问题
-3. **故意误解**：给出一个"合理但错误"的理解，让你纠正——歧义在这里暴露
+1. **Paraphrase**: I restate "what I think you said" in my own words — the gap between me and you is the gap in your explanation
+2. **Find holes**: as a complete layperson, ask 3 questions you haven't answered
+3. **Deliberate misunderstanding**: give a "reasonable but wrong" interpretation for you to correct — ambiguity shows up here
 
 ---
 
-## AI 当费曼听众的隐藏陷阱
+## The hidden trap of AI as a Feynman listener
 
-这是最容易失效的一环，必须说清楚：
+This is the part most likely to fail, and it must be stated clearly:
 
-**AI 是一个极差的听众。** 它懂这本书，它礼貌，它会替你补全逻辑，它还会假装听懂。你问它"我讲清楚了吗"，它永远回答"很清楚"。
+**AI is a terrible listener.** It understands the book, it is polite, it will complete the logic for you, and it will pretend to understand. When you ask it "Did I explain clearly?", it always answers "Very clear".
 
-所以用法必须反过来：
+So the usage must be inverted:
 
-| ❌ 错误用法 | ✅ 正确用法 |
+| ❌ Wrong usage | ✅ Correct usage |
 |---|---|
-| "我讲得清楚吗？" | "复述你理解的我讲了什么" |
-| "帮我补充一下" | "只提问，不要补充" |
-| "我理解对吗？" | "给一个合理的错误理解，让我来纠正" |
-| 让它扮演聪明学生 | 让它扮演**听不懂的人** |
+| "Did I explain clearly?" | "Restate what you understood me to say" |
+| "Help me fill in the gaps" | "Only ask questions; don't fill anything in" |
+| "Is my understanding correct?" | "Give a reasonable wrong interpretation for me to correct" |
+| Ask it to play a smart student | Ask it to play **someone who doesn't understand** |
 
-判断依据：**AI 的反应如果让你舒服，这次讲就是无效的。** 有效的讲，一定以你"被问住"结束。
-
----
-
-## 什么时候算读完这本书
-
-不是读完最后一页，而是：
-
-- 能不看书，把全书主线讲给一个外行，5 分钟内说完
-- 能说出这本书**哪里说得不够**、什么情况下不适用
-- 能用书里的方法，解一个书里没有的问题
-
-三条都做到，这本书才真正变成你的。
+Judgment criterion: **if the AI's reaction makes you comfortable, this explanation session was ineffective.** An effective session always ends with you being "stumped".
 
 ---
 
-## 什么时候该放弃这本书
+## When is the book finished
 
-- 讲了三章，每章都讲得很顺，但听众举不出新例子 → 书太浅，你在复述常识
-- 每章都卡在同一处（比如定义、前提）→ 缺前置知识，先去补基础，不是硬读
-- 讲不出来也不想讲 → 这本书和你当前的问题不对接，换一本
+Not when you reach the last page, but when:
 
-**读不下去不是毅力问题，是匹配问题。**
+- You can explain the book's main thread to a layperson in under 5 minutes without looking at the book
+- You can say **where the book falls short** and in what situations it doesn't apply
+- You can use the methods from the book to solve a problem that isn't in the book
+
+Only when all three are true has the book truly become yours.
+
+---
+
+## When to abandon a book
+
+- After three chapters, you explain each one smoothly, but listeners can't produce new examples → the book is too shallow; you're restating common sense
+- You get stuck at the same spot in every chapter (for example, definitions or premises) → you lack prerequisite knowledge; go build the foundation first instead of forcing your way through
+- You can't explain it and don't want to → the book doesn't match your current problem; pick another one
+
+**Not being able to keep reading is not a willpower problem; it's a match problem.**
