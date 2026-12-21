@@ -772,7 +772,8 @@ async function bookIdBySource(library, source) {
 }
 
 /**
- * 同步注册 readkit 的运行时技能。技能文件缺失或没有 skills 服务时跳过，
+ * 同步注册 readkit 的运行时技能。优先读取英文技能文件 SKILL.en.md，
+ * 读取失败时回退到 SKILL.md；两者都缺失或没有 skills 服务时跳过，
  * 不能影响插件加载；旧 fake ctx（无 skills / 无 inject）也能正常 apply。
  * @param {any} ctx
  * @param {string} root - readkit 资源根目录
@@ -786,19 +787,24 @@ function registerRuntimeSkills(ctx, root) {
         name: 'readkit-translate',
         dir: 'translate',
         description:
-          '用于 readkit 外文章节的中文对齐译文：init 读取原文段落与术语表，逐段翻译，publish 校验段落对齐并落盘。',
+          'Translate a readkit chapter into Simplified Chinese with paragraph alignment. / 用于 readkit 外文章节的中文对齐译文：init 读取原文段落与术语表，逐段翻译，publish 校验段落对齐并落盘。',
       },
       {
         name: 'readkit-illustrate',
         dir: 'illustrate',
         description:
-          '用于 readkit 章节的插图本（模板、SVG、单文件 HTML、发布校验）：init 选择文本源与版本，publish 校验单文件 HTML 并落盘。',
+          'Create an illustrated edition for a readkit chapter. / 用于 readkit 章节的插图本（模板、SVG、单文件 HTML、发布校验）：init 选择文本源与版本，publish 校验单文件 HTML 并落盘。',
       },
     ]
     for (const entry of entries) {
       const base = path.resolve(root, entry.dir)
       try {
-        const content = readFileSync(path.join(base, 'SKILL.md'), 'utf8')
+        let content
+        try {
+          content = readFileSync(path.join(base, 'SKILL.en.md'), 'utf8')
+        } catch {
+          content = readFileSync(path.join(base, 'SKILL.md'), 'utf8')
+        }
         skills.register({
           name: entry.name,
           description: entry.description,

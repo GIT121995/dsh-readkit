@@ -135,10 +135,13 @@ library/<书名>/
 - `readkit-illustrate` 技能：`readkit/illustrate/SKILL.md`（`story` / `explainer`、模板用法、视觉一致性与安全边界）。
 - 模板套件：`readkit/illustrate/templates/page.html`（骨架）、`example.html`（原创完整示例）、`components.md`（SVG 与版式组件）。
 - 两个技能在插件加载时注册到 DSH 技能服务，新对话可按技能名加载。
+- 运行时加载英文 `SKILL.en.md`；中文参考保留在 `SKILL.md`。
 
 ## 学习层：查词、发音与学习阅读
 
 读书库吸收了本地混读插件的学习闭环，并把“难词注释 / 中英混读”做成面板内的学习阅读模式。**不新增模型工具或技能**（仍是上面的 4 个工具、2 个技能）；模型和语音复用 DSH Host 的服务，**不需要另填 API Key**，也不读取 mixread 的 key 或启动它的服务。
+
+学习层提示词为英文优先；生成的释义、注释和中英混读内容仍按现有设计为中文。
 
 ### 查词、发音、生词本与复习
 

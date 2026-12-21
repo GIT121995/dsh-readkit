@@ -135,10 +135,13 @@ library/<book name>/
 - `readkit-illustrate` skill: `readkit/illustrate/SKILL.en.md` (`story` / `explainer`, template usage, visual consistency and security boundaries).
 - Template kit: `readkit/illustrate/templates/page.html` (skeleton), `example.html` (complete original example), `components.md` (SVG and layout components; English manual: `components.en.md`).
 - Both skills are registered with the DSH skill service when the plugin loads, and can be loaded by name in a new conversation.
+- Runtime loads the English `SKILL.en.md`; the Chinese reference remains `SKILL.md`.
 
 ## Learning layer: word lookup, pronunciation and study reading
 
 The Reading library absorbs the learning loop of the local mixed-reading plugin and turns "word glosses / mixed Chinese-English" into a study reading mode inside the panel. **No new model tools or skills are added** (still the 4 tools and 2 skills above); models and speech reuse DSH Host services, **no separate API key is needed**, and it does not read mixread's key or start its services.
+
+Learning prompts are English-first; the generated definitions, glosses and mixed-reading content remain Chinese by design.
 
 ### Word lookup, pronunciation, wordbook and review
 
