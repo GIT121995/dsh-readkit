@@ -10,6 +10,8 @@
 
 ![dsh-readkit 演示：读一本书，查词，双向混读，看插图本](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.5.0/demo/media/readkit-demo.zh.gif)
 
+> 上面的演示 GIF 录制于旧版面板；0.5.0 的阅读工作区和外观调节见下方说明。
+
 除了读原文，你可以在同一个「读书库」面板里直接译成中文（原文 / 中外对照 / 纯中文）、做成插图本、就当前章节问问 AI；阅读器提供原文、中外对照、纯中文、中混英、英混中、难词注释六个一级阅读模式，纸感衬线版式，顶栏「外观」可切换纸黄（默认）/ 白色 / 夜间 / 绿色背景并调节字号与段落间距，还可一键进入沉浸式全屏。也可以在对话里让 Agent 用技能完成翻译或插图本。学习层还可以在阅读器里按等级生成难词注释或中英混读，并用生词本、FSRS 复习和 Anki/CSV 导出管理词汇。
 
 `dsh-readkit` 是 DeepSeek Harness 插件：提供 `readkit`、`readkit_pages`、`readkit_translate`、`readkit_illustrate` 四个模型工具、`readkit-translate` / `readkit-illustrate` 两个运行时技能，以及右侧栏「读书库」面板。面板内的翻译、插图本和「问问 AI」都在同一面板里直接复用 DSH 的默认模型服务，不新建会话。学习层（查词/发音、生词本、FSRS 复习、难词注释和中英混读）复用 DSH 的 `llm` / `agentDefaultModel` / `textToSpeech` 服务，不另填 API Key。书库保存在本地磁盘，检索和阅读原文不经过模型、不占上下文；查词、提问、翻译、插图本和学习生成只有在你点击时才调用模型。
