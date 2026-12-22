@@ -1,0 +1,17 @@
+{
+  "targetLang": "zh",
+  "chapters": {
+    "1": {
+      "no": 1,
+      "file": "01_dusk.md",
+      "title": "Dusk at the Clock Tower",
+      "titleZh": "钟楼上的黄昏",
+      "sourceHash": "ed47a8a8d5d07f3e3f0f05488cf72af2671bb3e4f30dd08761e2a0edd2f74636",
+      "translationHash": "341ffa146f488aa9df04f9156bc5b8569fd95d95b0b93e7b53cb6bb6db54b282",
+      "blocks": 6,
+      "status": "ready",
+      "createdAt": "2026-12-22T09:32:31.404875+08:00",
+      "translatedAt": "2026-12-22T09:32:57.151267+08:00"
+    }
+  }
+}

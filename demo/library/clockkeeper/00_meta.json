@@ -1,0 +1,13 @@
+{
+  "book": "The Clockkeeper's Dusk",
+  "chars": 1467,
+  "chapters": 1,
+  "toc": [
+    {
+      "no": 1,
+      "title": "Dusk at the Clock Tower",
+      "file": "01_dusk.md",
+      "chars": 1467
+    }
+  ]
+}

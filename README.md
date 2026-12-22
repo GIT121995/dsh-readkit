@@ -8,6 +8,10 @@
 
 Turn books into **searchable chapters** and read them with the Feynman method — not letting the AI read the whole book and summarize it for you.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/GIT121995/dsh-readkit/main/demo/media/readkit-demo.en.gif" alt="dsh-readkit demo: read a book, look up a word, learn with mixed reading and an illustrated edition" width="720">
+</p>
+
 Beyond reading the original text, you can also have the Agent translate a foreign-language chapter into Simplified Chinese in the conversation (original / parallel / Chinese-only modes), or turn a chapter into a single-file self-contained illustrated edition. The learning layer can also generate word glosses by level or mixed Chinese-English text in the reader, and manage vocabulary with a wordbook, FSRS review and Anki/CSV export.
 
 `dsh-readkit` is a DeepSeek Harness plugin: it provides four model tools (`readkit`, `readkit_pages`, `readkit_translate`, `readkit_illustrate`), two runtime skills (`readkit-translate` / `readkit-illustrate`), and a "Reading library" panel in the right sidebar. The learning layer (word lookup/pronunciation, wordbook, FSRS review, word glosses and mixed Chinese-English) reuses DSH's `llm` / `agentDefaultModel` / `textToSpeech` services, with no separate API key to fill in. The book library is stored on local disk; search and reading the original text do not go through the model and do not consume context; word lookup and generation only call the model when you click.

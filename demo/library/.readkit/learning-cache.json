@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 1,
+  "lookups": {
+    "pendulum": {
+      "word": "pendulum",
+      "phonetic": "/ˈpendjələm/",
+      "pos": "n.",
+      "meaning_zh": "钟摆；摆锤",
+      "example_en": "The clock's old pendulum swung slower every year.",
+      "example_zh": "那只老钟的钟摆一年比一年摆得慢。",
+      "mnemonic": "pendulum：钟摆一摆一摆，时间慢慢来。"
+    },
+    "pendulum|en": {
+      "word": "pendulum",
+      "phonetic": "/ˈpendjələm/",
+      "pos": "noun",
+      "meaning_zh": "a weight hung from a fixed point that swings back and forth, especially the swinging part of a clock",
+      "example_en": "The clock's old pendulum swung slower every year.",
+      "example_zh": "The clock's old pendulum swung slower every year.",
+      "mnemonic": "A pendulum swings to and fro; that is how a clock keeps time."
+    }
+  },
+  "generated": {
+    "clockkeeper|1|annotate|B1|null|original|ed47a8a8d5d07f3e3f0f05488cf72af2671bb3e4f30dd08761e2a0edd2f74636": {
+      "bookId": "clockkeeper",
+      "chapterNo": 1,
+      "mode": "annotate",
+      "level": "B1",
+      "ratio": null,
+      "base": "original",
+      "title": "Dusk at the Clock Tower",
+      "sourceHash": "ed47a8a8d5d07f3e3f0f05488cf72af2671bb3e4f30dd08761e2a0edd2f74636",
+      "blocks": [
+        "Mr. Gavin had spent his whole life [[mending|修理]] clocks. The people of the town said his ears were finer than a watch's [[hairspring|游丝]]: from three streets away, he could tell which clock was half a beat slow.",
+        "Every afternoon at four, he would pick up his old [[leather case|皮箱]] [[as a matter of course|照例]] and climb the [[stone steps|石阶]] to the clock tower. There was nothing of value in the case—only screwdrivers, a few gears, and a sketch of a clock face drawn by his apprentice, Xiaoman.",
+        "Xiaoman often asked him why the clock had to strike at [[dusk|黄昏]]. Mr. Gavin would hold his [[pocket watch|怀表]] to his ear, listen to the end, and only then say slowly, “People traveling at night need to know which page the sun has written today's accounts on.”",
+        "That day the wind was strong, and the [[pendulum|钟摆]] hung [[motionless|静止]] in [[midair|半空]]. Master and apprentice lit a lamp among the gears and, inch by inch, eased the stalled spring back into place. Below, the street lamps came on one after another, as if someone were keeping time for them.",
+        "When the eleventh [[stroke|钟声]] had died away, the whole town was quiet. Xiaoman put the newly drawn [[clock face|钟面]] back on the wall, its hands pointing exactly to the border between [[dusk|黄昏]] and night.",
+        "Mr. Gavin packed his [[leather case|皮箱]] and stood for a while at the top of the stairs. He heard the bell pass over the [[rooftops|屋顶]] and [[settle on|落在]] every lighted window. The clock tower did not seem older for it; rather, it felt as if it had just been wound up again."
+      ],
+      "stats": {
+        "blocks": 6,
+        "replacements": 16,
+        "words": 271,
+        "coverage": 5.9,
+        "fallbackBlocks": 0
+      },
+      "createdAt": "2026-12-22T01:41:17.176Z"
+    },
+    "clockkeeper|1|annotate|B1|null|original|ed47a8a8d5d07f3e3f0f05488cf72af2671bb3e4f30dd08761e2a0edd2f74636|en": {
+      "bookId": "clockkeeper",
+      "chapterNo": 1,
+      "mode": "annotate",
+      "level": "B1",
+      "ratio": null,
+      "base": "original",
+      "title": "Dusk at the Clock Tower",
+      "sourceHash": "ed47a8a8d5d07f3e3f0f05488cf72af2671bb3e4f30dd08761e2a0edd2f74636",
+      "blocks": [
+        "Mr. Gavin had spent his whole life [[mending|repairing]] clocks. The people of the town said his ears were finer than a watch's [[hairspring|fine spring]]: from three streets away, he could tell which clock was half a beat slow.",
+        "Every afternoon at four, he would pick up his old [[leather case|tool case]] [[as a matter of course|as usual]] and climb the [[stone steps|stairway]] to the clock tower. There was nothing of value in the case—only screwdrivers, a few gears, and a sketch of a clock face drawn by his apprentice, Xiaoman.",
+        "Xiaoman often asked him why the clock had to strike at [[dusk|twilight]]. Mr. Gavin would hold his [[pocket watch|small watch]] to his ear, listen to the end, and only then say slowly, “People traveling at night need to know which page the sun has written today's accounts on.”",
+        "That day the wind was strong, and the [[pendulum|swinging weight]] hung [[motionless|still]] in [[midair|in the air]]. Master and apprentice lit a lamp among the gears and, inch by inch, eased the stalled spring back into place. Below, the street lamps came on one after another, as if someone were keeping time for them.",
+        "When the eleventh [[stroke|bell strike]] had died away, the whole town was quiet. Xiaoman put the newly drawn [[clock face|dial]] back on the wall, its hands pointing exactly to the border between [[dusk|twilight]] and night.",
+        "Mr. Gavin packed his [[leather case|tool case]] and stood for a while at the top of the stairs. He heard the bell pass over the [[rooftops|housetops]] and [[settle on|rest on]] every lighted window. The clock tower did not seem older for it; rather, it felt as if it had just been wound up again."
+      ],
+      "stats": {
+        "blocks": 6,
+        "replacements": 16,
+        "words": 271,
+        "coverage": 5.9,
+        "fallbackBlocks": 0
+      },
+      "createdAt": "2026-12-22T01:41:17.204Z"
+    },
+    "clockkeeper|1|mixed|B1|12|translation|341ffa146f488aa9df04f9156bc5b8569fd95d95b0b93e7b53cb6bb6db54b282": {
+      "bookId": "clockkeeper",
+      "chapterNo": 1,
+      "mode": "mixed",
+      "direction": "zh-en",
+      "level": "B1",
+      "ratio": 12,
+      "base": "translation",
+      "title": "钟楼上的黄昏",
+      "sourceHash": "341ffa146f488aa9df04f9156bc5b8569fd95d95b0b93e7b53cb6bb6db54b282",
+      "blocks": [
+        "盖文先生修了一辈子钟。[[town|小镇]]的人说，他的耳朵比[[clocks|钟表]]的[[hairspring|游丝]]还细，隔着三条街也能听出哪只钟慢了[[half a beat|半拍]]。",
+        "每天下午四点，他[[as usual|照例]]提着那只旧[[leather case|皮箱]]，沿[[stone steps|石阶]]走上[[clock tower|钟楼]]。皮箱里没有值钱的东西，只有螺丝刀、几枚齿轮，还有徒弟小满画的一张钟面草图。",
+        "小满总问他，钟为什么一定要在[[dusk|黄昏]]敲响。盖文先生把[[pocket watch|怀表]]贴在耳边听完，才慢慢说：“[[at night|夜里]]赶路的人，需要知道太阳把今天的[[accounts|账]]记到了哪一页。”",
+        "那天风很大，[[pendulum|钟摆]]停在[[midair|半空]]。[[master and apprentice|师徒俩]]在[[gears|齿轮]]间点了灯，一寸一寸地把停摆的发条扶回原位。楼下的街灯一盏接一盏亮起来，像有人替他们数着拍子。",
+        "十一次[[bell strokes|钟声]]过后，整座[[town|小镇]]都安静了。小满把新画的[[clock face|钟面]]装回墙上，[[hands|指针]]恰好指向黄昏与夜的分界。",
+        "盖文先生收拾好[[leather case|皮箱]]，在[[the stairs|楼梯口]]站了一会儿。他听见[[bell strokes|钟声]]越过[[rooftops|屋顶]]，落在每一扇亮着的窗上。钟楼并没有因此更老，反而像刚被人重新上过一次弦。"
+      ],
+      "stats": {
+        "blocks": 6,
+        "replacements": 24,
+        "replacedZhChars": 49,
+        "totalZhChars": 314,
+        "coverage": 15.6,
+        "fallbackBlocks": 0
+      },
+      "createdAt": "2026-12-22T01:41:17.233Z"
+    },
+    "clockkeeper|1|mixed|B1|12|original|ed47a8a8d5d07f3e3f0f05488cf72af2671bb3e4f30dd08761e2a0edd2f74636|en-zh": {
+      "bookId": "clockkeeper",
+      "chapterNo": 1,
+      "mode": "mixed",
+      "direction": "en-zh",
+      "level": "B1",
+      "ratio": 12,
+      "base": "original",
+      "title": "Dusk at the Clock Tower",
+      "sourceHash": "ed47a8a8d5d07f3e3f0f05488cf72af2671bb3e4f30dd08761e2a0edd2f74636",
+      "blocks": [
+        "Mr. Gavin had spent his whole life [[修理|mending]] clocks. The people of the [[小镇|town]] said his ears were finer than a watch's [[游丝|hairspring]]: from three streets away, he could tell which clock was half a beat slow.",
+        "Every afternoon at four, he would pick up his old [[皮箱|leather case]] as a matter of course and climb the [[石阶|stone steps]] to the [[钟楼|clock tower]]. There was nothing of value in the case—only screwdrivers, a few gears, and a sketch of a clock face drawn by his apprentice, Xiaoman.",
+        "Xiaoman often asked him why the clock had to strike at [[黄昏|dusk]]. Mr. Gavin would hold his [[怀表|pocket watch]] to his ear, listen to the end, and only then say slowly, “People traveling at [[夜晚|night]] need to know which page the sun has written today's accounts on.”",
+        "That day the wind was strong, and the [[钟摆|pendulum]] hung [[一动不动|motionless]] in [[半空|midair]]. Master and apprentice lit a lamp among the gears and, inch by inch, eased the stalled spring back into place. Below, the street lamps came on one after another, as if someone were keeping time for them.",
+        "When the eleventh [[钟声|stroke]] had died away, the whole [[小镇|town]] was [[安静|quiet]]. Xiaoman put the newly drawn clock face back on the wall, its hands pointing exactly to the border between dusk and night.",
+        "Mr. Gavin packed his [[皮箱|leather case]] and stood for a while at the top of the stairs. He heard the [[钟声|bell]] pass over the [[屋顶|rooftops]] and settle on every lighted window. The clock tower did not seem older for it; rather, it felt as if it had just been wound up again."
+      ],
+      "stats": {
+        "blocks": 6,
+        "replacements": 18,
+        "replacedWords": 23,
+        "totalWords": 271,
+        "coverage": 8.5,
+        "fallbackBlocks": 0
+      },
+      "createdAt": "2026-12-22T01:41:17.259Z"
+    }
+  },
+  "tts": {}
+}

@@ -8,6 +8,10 @@
 
 把书变成**可检索的章节**，按费曼法陪你读——不是让 AI 把书读完讲给你听。
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/GIT121995/dsh-readkit/main/demo/media/readkit-demo.zh.gif" alt="dsh-readkit 演示：读一本书，查词，双向混读，看插图本" width="720">
+</p>
+
 除了读原文，还可以让 Agent 在对话里把外文章节译成简体中文（原文 / 中外对照 / 纯中文翻译三模式），或把一章做成单文件自包含的插图本。学习层还可以在阅读器里按等级生成难词注释或中英混读，并用生词本、FSRS 复习和 Anki/CSV 导出管理词汇。
 
 `dsh-readkit` 是 DeepSeek Harness 插件：提供 `readkit`、`readkit_pages`、`readkit_translate`、`readkit_illustrate` 四个模型工具、`readkit-translate` / `readkit-illustrate` 两个运行时技能，以及右侧栏「读书库」面板。学习层（查词/发音、生词本、FSRS 复习、难词注释和中英混读）复用 DSH 的 `llm` / `agentDefaultModel` / `textToSpeech` 服务，不另填 API Key。书库保存在本地磁盘，检索和阅读原文不经过模型、不占上下文；查词和生成只有在你点击时才调用模型。

@@ -1,0 +1,18 @@
+{
+  "edition": "01-v1",
+  "chapterNo": 1,
+  "chapterTitle": "Dusk at the Clock Tower",
+  "title": "钟楼上的黄昏",
+  "mode": "story",
+  "style": "deco-silhouette",
+  "textLang": "zh",
+  "textSource": "translation",
+  "sourceFile": "translations/zh/01_dusk.md",
+  "sourceHash": "341ffa146f488aa9df04f9156bc5b8569fd95d95b0b93e7b53cb6bb6db54b282",
+  "chapterHash": "ed47a8a8d5d07f3e3f0f05488cf72af2671bb3e4f30dd08761e2a0edd2f74636",
+  "status": "ready",
+  "figures": 4,
+  "htmlBytes": 41395,
+  "createdAt": "2026-12-22T09:33:01.945511+08:00",
+  "updatedAt": "2026-12-22T09:33:23.022981+08:00"
+}

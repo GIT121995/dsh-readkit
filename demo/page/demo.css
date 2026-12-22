@@ -1,0 +1,399 @@
+:root {
+  --demo-ink: #13202f;
+  --demo-muted: #4b5a6b;
+  --demo-faint: #7d8b9e;
+  --demo-line: rgba(20, 35, 55, 0.10);
+  --demo-accent: #1d4ed8;
+  --dsw-alias-bg-base: #ffffff;
+  --dsw-alias-border-l2: rgba(20, 35, 55, 0.12);
+  --dsw-alias-interactive-bg-hover: rgba(47, 107, 255, 0.06);
+  --dsw-alias-label-primary: #17202b;
+  --dsw-alias-label-secondary: #4b5a6b;
+  --dsw-alias-label-tertiary: #8a97a8;
+  --dsw-alias-state-business-primary: #2f6bff;
+  --dsw-alias-state-error-primary: #d33b3b;
+  --dsw-alias-state-warn-bg: rgba(255, 208, 0, 0.35);
+  --dsw-alias-state-warn-label: #dd8629;
+  --dsh-content-font-size-secondary: 16px;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", system-ui, -apple-system, sans-serif;
+  color: var(--demo-ink);
+  background:
+    radial-gradient(900px 520px at 4% -12%, #dfeaff 0%, rgba(223, 234, 255, 0) 62%),
+    radial-gradient(760px 420px at 104% -4%, #f7e7d2 0%, rgba(247, 231, 210, 0) 58%),
+    radial-gradient(620px 520px at 78% 110%, #e3ecff 0%, rgba(227, 236, 255, 0) 65%),
+    linear-gradient(160deg, #f5f7fb 0%, #eef1f6 52%, #f8f4ed 100%);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+#stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  padding: 22px 28px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow: hidden;
+}
+
+/* ------------------------------------------------------------ top bar */
+
+#topbar {
+  flex: 0 0 auto;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: linear-gradient(140deg, #3f7bff 0%, #1d4ed8 100%);
+  box-shadow: 0 8px 18px rgba(47, 107, 255, 0.28);
+}
+
+.brand-name {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--demo-ink);
+}
+
+.brand-tag {
+  margin-left: 4px;
+  padding-left: 14px;
+  border-left: 1px solid rgba(20, 35, 55, 0.14);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--demo-muted);
+  white-space: nowrap;
+}
+
+.spacer { flex: 1 1 auto; }
+
+.chip {
+  flex: 0 0 auto;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(20, 35, 55, 0.09);
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--demo-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chip.primary {
+  background: var(--demo-ink);
+  border-color: var(--demo-ink);
+  color: #fff;
+  letter-spacing: 0.06em;
+}
+
+/* ------------------------------------------------------------ main grid */
+
+#main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 640px minmax(0, 1fr);
+  gap: 28px;
+}
+
+#panel-card {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid var(--demo-line);
+  background: #fff;
+  box-shadow:
+    0 26px 64px rgba(20, 36, 60, 0.14),
+    0 2px 6px rgba(20, 36, 60, 0.06);
+  /* Makes `position: fixed` descendants (the plugin's lookup card) anchor to
+     the demo panel instead of the whole page. */
+  transform: translateZ(0);
+}
+
+#pane {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* ------------------------------------------------------------ story column */
+
+#story {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 2px 0 0;
+}
+
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--demo-faint);
+}
+
+#step-no {
+  color: var(--demo-accent);
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+
+.eyebrow-sep {
+  width: 18px;
+  height: 1px;
+  background: rgba(20, 35, 55, 0.22);
+}
+
+#caption-title {
+  margin: 14px 0 10px;
+  font-size: 38px;
+  line-height: 1.14;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--demo-ink);
+}
+
+#caption-body {
+  margin: 0;
+  min-height: 84px;
+  font-size: 16.5px;
+  line-height: 1.65;
+  color: var(--demo-muted);
+}
+
+#step-list {
+  list-style: none;
+  margin: 26px 0 0;
+  padding: 18px 0 0;
+  border-top: 1px solid var(--demo-line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#step-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 14.5px;
+  color: #7c8898;
+}
+
+#step-list li .num {
+  flex: 0 0 auto;
+  width: 20px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #9aa6b5;
+  font-variant-numeric: tabular-nums;
+}
+
+#step-list li.active {
+  background: rgba(47, 107, 255, 0.08);
+  color: var(--demo-ink);
+  font-weight: 700;
+}
+
+#step-list li.active .num { color: var(--demo-accent); }
+
+#step-list li.done { color: var(--demo-muted); }
+
+.story-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  font-size: 12px;
+  color: #8b97a7;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34c77b;
+  box-shadow: 0 0 0 3px rgba(52, 199, 123, 0.16);
+}
+
+/* ------------------------------------------------------------ click ripple */
+
+.demo-pulse {
+  position: fixed;
+  z-index: 45;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border-radius: 50%;
+  border: 3px solid rgba(47, 107, 255, 0.92);
+  box-shadow: 0 0 0 4px rgba(47, 107, 255, 0.16), inset 0 0 0 2px rgba(255, 255, 255, 0.85);
+  pointer-events: none;
+  animation: demo-pulse 0.55s ease-out forwards;
+}
+
+@keyframes demo-pulse {
+  0% { transform: scale(0.55); opacity: 1; }
+  100% { transform: scale(1.85); opacity: 0; }
+}
+
+/* ------------------------------------------------------------ end card */
+
+#endcard {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  /* Solid background: a translucent backdrop-blur quantises badly in GIF. */
+  background: #eef2f8;
+}
+
+#endcard[hidden] { display: none; }
+
+.end-card {
+  width: 840px;
+  max-width: 88%;
+  padding: 44px 54px 40px;
+  border-radius: 28px;
+  border: 1px solid rgba(20, 35, 55, 0.10);
+  background: #ffffff;
+  box-shadow: 0 36px 96px rgba(16, 30, 55, 0.22);
+  text-align: center;
+}
+
+.end-mark {
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 14px;
+  border-radius: 17px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: linear-gradient(140deg, #3f7bff 0%, #1d4ed8 100%);
+  box-shadow: 0 12px 26px rgba(47, 107, 255, 0.30);
+}
+
+.end-title {
+  font-size: 64px;
+  line-height: 1;
+  font-weight: 850;
+  letter-spacing: -0.04em;
+  color: var(--demo-ink);
+}
+
+.end-tagline {
+  margin: 14px 0 30px;
+  font-size: 19px;
+  line-height: 1.5;
+  color: var(--demo-muted);
+}
+
+.install-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.install-label {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--demo-faint);
+}
+
+.install-cmd {
+  padding: 14px 22px;
+  border-radius: 12px;
+  background: var(--demo-ink);
+  color: #e9f1ff;
+  font-family: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 17px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.end-repo {
+  margin-top: 18px;
+  font-size: 13.5px;
+  color: #7d8b9e;
+  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+}
+
+.end-meta {
+  margin-top: 24px;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.end-pill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(20, 35, 55, 0.09);
+  background: rgba(255, 255, 255, 0.7);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--demo-muted);
+}
+
+/* ------------------------------------------------------------ boot error */
+
+#boot-error {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  top: 24px;
+  z-index: 100;
+  margin: 0;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: #fff1f1;
+  border: 1px solid #ffc9c9;
+  color: #a11b1b;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 60vh;
+}

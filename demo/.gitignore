@@ -1,0 +1,3 @@
+# Temporary library copies and captured frames from record-demo.mjs
+.tmp/
+node_modules/

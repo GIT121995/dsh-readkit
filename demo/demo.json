@@ -1,0 +1,15 @@
+{
+  "bookId": "clockkeeper",
+  "bookTitle": "The Clockkeeper's Dusk",
+  "chapterNo": 1,
+  "chapterFile": "01_dusk.md",
+  "chapterTitle": "Dusk at the Clock Tower",
+  "translationTitle": "钟楼上的黄昏",
+  "lookupWord": "pendulum",
+  "lookupSentence": "That day the wind was strong, and the pendulum hung motionless in midair.",
+  "level": "B1",
+  "ratio": 12,
+  "mixedDirection": "zh-en",
+  "illustrationEdition": "01-v1",
+  "illustrationFile": "illustrated/01-v1/index.html"
+}

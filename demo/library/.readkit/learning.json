@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "words": [
+    {
+      "id": "4b7f6178-cd87-4949-94c2-1d9206cead7c",
+      "en": "dusk",
+      "zh": "黄昏；傍晚",
+      "phonetic": "/dʌsk/",
+      "pos": "n.",
+      "sentence": "Xiaoman often asked him why the clock had to strike at dusk.",
+      "example_en": "The clock strikes at dusk.",
+      "example_zh": "钟在黄昏敲响。",
+      "mnemonic": "dusk：天色一暗，黄昏就到了。",
+      "source": {
+        "bookId": "clockkeeper",
+        "bookTitle": "The Clockkeeper's Dusk",
+        "chapterNo": 1,
+        "chapterTitle": "Dusk at the Clock Tower"
+      },
+      "createdAt": "2026-12-22T01:41:17.274Z",
+      "updatedAt": "2026-12-22T01:41:17.274Z",
+      "s": null,
+      "d": null,
+      "reps": 0,
+      "lapses": 0,
+      "lastReview": null,
+      "state": "new",
+      "dueAt": "2026-12-22T01:41:17.274Z"
+    },
+    {
+      "id": "8ebd2570-5114-4446-b4a9-a4319b98e250",
+      "en": "apprentice",
+      "zh": "学徒",
+      "phonetic": "/əˈprentɪs/",
+      "pos": "n.",
+      "sentence": "Master and apprentice lit a lamp among the gears.",
+      "example_en": "The apprentice repaired the clock.",
+      "example_zh": "学徒修好了那只钟。",
+      "mnemonic": "apprentice：跟着师傅学手艺的学徒。",
+      "source": {
+        "bookId": "clockkeeper",
+        "bookTitle": "The Clockkeeper's Dusk",
+        "chapterNo": 1,
+        "chapterTitle": "Dusk at the Clock Tower"
+      },
+      "createdAt": "2026-12-22T01:41:17.287Z",
+      "updatedAt": "2026-12-22T01:41:17.287Z",
+      "s": null,
+      "d": null,
+      "reps": 0,
+      "lapses": 0,
+      "lastReview": null,
+      "state": "new",
+      "dueAt": "2026-12-22T01:41:17.287Z"
+    },
+    {
+      "id": "f1e6f514-aa5d-46b1-8ee4-7e564537f332",
+      "en": "hairspring",
+      "zh": "游丝",
+      "phonetic": "/ˈheərsprɪŋ/",
+      "pos": "n.",
+      "sentence": "His ears were finer than a watch's hairspring.",
+      "example_en": "The hairspring is finer than a hair.",
+      "example_zh": "游丝比一根头发还细。",
+      "mnemonic": "hair + spring：细如发丝的游丝。",
+      "source": {
+        "bookId": "clockkeeper",
+        "bookTitle": "The Clockkeeper's Dusk",
+        "chapterNo": 1,
+        "chapterTitle": "Dusk at the Clock Tower"
+      },
+      "createdAt": "2026-12-22T01:41:17.301Z",
+      "updatedAt": "2026-12-22T01:41:17.301Z",
+      "s": null,
+      "d": null,
+      "reps": 0,
+      "lapses": 0,
+      "lastReview": null,
+      "state": "new",
+      "dueAt": "2026-12-22T01:41:17.301Z"
+    }
+  ]
+}
