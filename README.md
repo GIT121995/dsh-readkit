@@ -8,7 +8,7 @@
 
 Turn books into **searchable chapters** and read them with the Feynman method — not letting the AI read the whole book and summarize it for you.
 
-![dsh-readkit demo: open the reading library, switch the Appearance themes, look up a word, learn with mixed reading and an illustrated edition](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.5.1/demo/media/readkit-demo.en.gif)
+![dsh-readkit demo: open the reading library, switch the Appearance themes, look up a word, learn with mixed reading and an illustrated edition](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.5.2/demo/media/readkit-demo.en.gif)
 
 Beyond reading the original text, you can translate a foreign-language chapter into Simplified Chinese directly inside the same Reading library panel (original / parallel / Chinese-only), make an illustrated edition, or ask AI about the current chapter. The reader exposes six first-class modes — original, parallel, Chinese-only, mixed Chinese-English, mixed English-Chinese and word annotations — in a warm paper serif layout, with an Appearance control (paper default, white, night or green; five text sizes and five paragraph gaps) and one-click immersive full screen. You can still have the Agent translate or illustrate a chapter in the conversation with the runtime skills. The learning layer can also generate word glosses or mixed reading, and manage vocabulary with a wordbook, FSRS review and Anki/CSV export.
 

@@ -53,7 +53,9 @@ const mediaDir = path.join(demoDir, 'media')
 const tmpRoot = path.join(demoDir, '.tmp')
 const demoConfigPath = path.join(demoDir, 'demo.json')
 const PAGE = { width: 1200, height: 720 }
-const CAPTURE_GAP_MS = 20
+const CAPTURE_GAP_MS = 30
+// GitHub's Camo image proxy rejects images over 5 MiB with HTTP 404.
+const MAX_GIF_BYTES = 5 * 1024 * 1024
 
 const WORD_CARDS = [
   {
@@ -839,6 +841,10 @@ async function main() {
       if (kept.length < 2) throw new Error(`the ${locale} recording produced only one distinct frame`)
       log(`  captured ${frames.length} frames, ${kept.length} distinct; encoding GIF...`)
       const encoded = encodeGifFromPngs(kept.map((item) => ({ png: item.png, delay: item.delay })), decodePng)
+      if (encoded.bytes.length > MAX_GIF_BYTES) {
+        throw new Error(`the ${locale} GIF is ${encoded.bytes.length} bytes, above GitHub Camo's 5 MiB limit; `
+          + 'lower CAPTURE_GAP_MS or reduce the palette')
+      }
       const outputPath = path.join(mediaDir, `readkit-demo.${locale}.gif`)
       const posterPath = path.join(mediaDir, `readkit-demo.${locale}.png`)
       await writeFile(outputPath, encoded.bytes)
