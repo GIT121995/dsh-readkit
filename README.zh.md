@@ -48,7 +48,7 @@ pip install pymupdf python-docx beautifulsoup4
 
 **`readkit_pages`** — 把扫描版 PDF 渲染成 PNG，返回图片的绝对路径，由模型直接看图转录。**不做 OCR**：表格、目录层级、版式都保得住。
 
-**PDF 支持** — 文字型 PDF 用 PyMuPDF 文本层提取；有书签/目录时按书签层级切章（取最浅且至少含 2 条有效书签的层级），同一页开始的书签合并为一章并保留全部标题；无可用书签时回退到标题/长度切章。书签切出的章节记录 1 基物理页范围（如 `12-30`），可在目录、阅读器顶部和 `readkit toc` 看到来源页码；双栏页面按先左栏、后右栏整理。扫描版 PDF 不做本地 OCR，仍用 `readkit_pages` 渲染页面 PNG 交给多模态模型。
+**PDF 支持** — 文字型 PDF 用 PyMuPDF 文本层提取；有书签/目录时按书签层级切章（取最浅且至少含 2 条有效书签的层级，若该层单章覆盖全书 ≥50% 页数则自动下钻到更深层级），同一页开始的书签合并为一章并保留全部标题；无可用书签时先按文本字号/字体大小识别标题切章（过滤页眉页脚与页码），再回退到原有标题/长度切章。书签或字号切出的章节记录 1 基物理页范围（如 `12-30`），可在目录、阅读器顶部和 `readkit toc` 看到来源页码；双栏页面按先左栏、后右栏整理。扫描版 PDF 不做本地 OCR，仍用 `readkit_pages` 渲染页面 PNG 交给多模态模型；面板导入切出 0 章的扫描版 PDF 会明确失败并清理空书。
 
 **`readkit_translate`** — 把外文章节译成简体中文，按段落对齐后落盘（参数：`action`、`book`、`chapter`、`file`、`glossaryFile`）：
 
@@ -72,7 +72,7 @@ pip install pymupdf python-docx beautifulsoup4
 
 刷新页面后，右侧栏出现「读书库」卡片。点开后：
 
-- **书架**：每本书一行，显示 `已读/总章数` 和进度条
+- **书架**：每本书一行，显示 `已读/总章数` 和进度条；每本书右侧有**移除书籍**按钮，确认后删除书库内副本（含章节、译文、插图本、笔记、书签），**不会删除原始文件**
 - **目录**：点书名展开章节，✅/⬜ 标已读，右侧是字数；PDF 书签章节并列显示来源页码（如「第 12-30 页」）
 - **原文**：点章节直接在面板里读，**不经过模型、不占上下文、不花 token**；PDF 书签章节在阅读器顶部显示来源页码
 - **上一章 / 下一章**：顶部和章尾都提供切换按钮，首尾章按钮自动禁用
@@ -87,9 +87,10 @@ pip install pymupdf python-docx beautifulsoup4
 - **添加书籍**：点面板右上角「添加书籍」，选择本地 EPUB / PDF / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2（≤ 50 MB）
   - Host 端保存临时文件并调用 `readkit.py ingest`，成功后自动刷新书架、展开新书
   - 导入失败和扫描版 PDF 等提示按界面语言显示在面板里
+  - 扫描版/纯图片 PDF 如果切出 0 章，导入会返回明确错误（`NO_TEXT`）并清理刚创建的空书目录，不会在书架留下 0 章书；请先用 `readkit_pages` 或 `render` 渲染页面，转录成 Markdown 后再导入
   - 同名书再次导入会覆盖原有章节
 
-书架、目录和原文来自只读接口 `GET /readkit/api/{books,book,chapter}`，直接读 `library/` 下的文件。全书搜索走 `GET /readkit/api/search?id=<书名>&q=<关键词>`，书签走 `GET / POST / DELETE /readkit/api/bookmarks`，书签保存在 `<library>/.readkit/bookmarks.json`。添加书籍走 `POST /readkit/api/import?name=<文件名>`，需要当前 Web 登录态。
+书架、目录和原文来自只读接口 `GET /readkit/api/{books,book,chapter}`，直接读 `library/` 下的文件。全书搜索走 `GET /readkit/api/search?id=<书名>&q=<关键词>`，书签走 `GET / POST / DELETE /readkit/api/bookmarks`，书签保存在 `<library>/.readkit/bookmarks.json`。添加书籍走 `POST /readkit/api/import?name=<文件名>`，移除书籍走 `POST / DELETE /readkit/api/remove?id=<书名>`；两者都需要当前 Web 登录态。
 
 面板仍以“看和翻”为主；学习层的查词和生成只有在你明确点击时才调用 DSH 模型；讲解、判卷、出题仍然留在对话里。
 

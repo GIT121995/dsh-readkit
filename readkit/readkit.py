@@ -22,6 +22,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import re
 import sys
 import unicodedata
@@ -199,6 +200,92 @@ def _two_column_page_text(blocks: list[dict], width: float) -> str:
     return "\n\n".join(parts)
 
 
+_PAGE_NUMBER_RE = re.compile(r"^[\-–—]?\s*\d{1,4}\s*[\-–—]?$")
+
+
+def _pdf_text_lines(page, page_no: int) -> list[tuple[int, str, float]]:
+    """收集一页的文本行 (页码, 文本, 字号)；行内字号按字符数加权。"""
+    out: list[tuple[int, str, float]] = []
+    for block in page.get_text("dict").get("blocks", []):
+        if block.get("type", 0) != 0:
+            continue
+        for line in block.get("lines", []):
+            spans = line.get("spans", [])
+            chunks = [str(s.get("text", "")) for s in spans]
+            text = "".join(chunks).strip()
+            if not text:
+                continue
+            chars = sum(len(c) for c in chunks)
+            if chars:
+                size = sum(
+                    float(s.get("size", 0)) * len(c) for s, c in zip(spans, chunks)
+                ) / chars
+            else:
+                size = max((float(s.get("size", 0)) for s in spans), default=0.0)
+            out.append((page_no, text, size))
+    return out
+
+
+def _looks_like_page_number(text: str) -> bool:
+    t = text.strip()
+    if not t:
+        return True
+    if _PAGE_NUMBER_RE.fullmatch(t):
+        return True
+    if re.fullmatch(r"\d{1,4}\s*/\s*\d{1,4}", t):
+        return True
+    return (
+        re.fullmatch(r"(?i)(?:page|p\.?)\s*\d{1,4}(?:\s*/\s*\d{1,4})?", t) is not None
+    )
+
+
+def _font_heading_outline(lines) -> list[list]:
+    """无书签 PDF：按字体大小识别标题行，生成伪书签 [层级, 标题, 物理页码]。
+
+    正文字号按字符数加权；字号 >= 正文*1.15 的短行（<=80 字）作为候选，
+    排除纯页码与跨页重复的行（页眉/页脚）。字号四舍五入到 0.5 后从大到小
+    映射为层级。
+    """
+    if not lines:
+        return []
+    chars_by_size: dict[float, int] = {}
+    for _pno, text, size in lines:
+        chars_by_size[size] = chars_by_size.get(size, 0) + len(text)
+    total_chars = sum(chars_by_size.values())
+    if total_chars <= 0:
+        return []
+    body_size = sum(sz * n for sz, n in chars_by_size.items()) / total_chars
+    if body_size <= 0:
+        return []
+
+    pages_by_text: dict[str, set[int]] = {}
+    for page_no, text, _size in lines:
+        key = re.sub(r"\s+", " ", text).strip()
+        pages_by_text.setdefault(key, set()).add(page_no)
+    repeated = {k for k, ps in pages_by_text.items() if len(ps) >= 2}
+
+    threshold = body_size * 1.15
+    candidates: list[tuple[int, str, float]] = []
+    for page_no, text, size in lines:
+        if size < threshold:
+            continue
+        t = re.sub(r"\s+", " ", text).strip()
+        if not t or len(t) > 80:
+            continue
+        if _looks_like_page_number(t) or t in repeated:
+            continue
+        candidates.append((page_no, t, size))
+    if len(candidates) < 2:
+        return []
+
+    def bucket(size: float) -> float:
+        return math.floor(size * 2 + 0.5) / 2
+
+    sizes = sorted({bucket(s) for _, _, s in candidates}, reverse=True)
+    level_of = {s: i + 1 for i, s in enumerate(sizes)}
+    return [[level_of[bucket(s)], t, p] for p, t, s in candidates]
+
+
 def extract_pdf(path: Path) -> tuple[str, dict]:
     import pymupdf
 
@@ -207,8 +294,14 @@ def extract_pdf(path: Path) -> tuple[str, dict]:
         outline = doc.get_toc() or []
     except Exception:
         outline = []
+    # 原始书签有效条目不足 2 时，尝试从字体大小识别标题（伪书签）。
+    valid_outline = sum(
+        len(v) for v in _outline_level_entries(outline, doc.page_count).values()
+    )
+    detect_headings = valid_outline < 2
+    font_lines: list[tuple[int, str, float]] = []
     pages, empty, two_column = [], 0, 0
-    for page in doc:
+    for page_no, page in enumerate(doc, 1):
         blocks = _pdf_blocks(page)
         text_blocks = [b for b in blocks if not b["image"] and b["text"]]
         if _is_two_column(text_blocks, page.rect.width):
@@ -219,6 +312,8 @@ def extract_pdf(path: Path) -> tuple[str, dict]:
         if len(t.strip()) < 20:
             empty += 1
         pages.append(t)
+        if detect_headings:
+            font_lines.extend(_pdf_text_lines(page, page_no))
     total = len(pages)
     chars = sum(len(p) for p in pages)
     info = {
@@ -230,6 +325,11 @@ def extract_pdf(path: Path) -> tuple[str, dict]:
         "outline_entries": len(outline),
         "two_column_pages": two_column,
     }
+    if detect_headings:
+        pseudo = _font_heading_outline(font_lines)
+        info["detected_headings"] = len(pseudo)
+        if pseudo:
+            outline = pseudo
     pages = strip_running_heads(pages)
     text = "\n\n".join(pages)
     text = re.sub(r"(?m)^\s*\d{1,4}\s*$", "", text)  # 孤立页码
@@ -566,8 +666,10 @@ def split_chapters(text: str, min_chars: int = 800, max_chars: int = 60_000):
     return final
 
 
-def _pdf_outline_entries(outline, page_count: int) -> list[tuple[int, int, str]]:
-    """取最浅且有效条目 >=2 的书签层级；返回按页码排序的 (页码, 原序, 标题)。"""
+def _outline_level_entries(
+    outline, page_count: int
+) -> dict[int, list[tuple[int, int, str]]]:
+    """把书签规整为 {层级: [(页码, 原序, 标题)]}，只保留有效条目。"""
     by_level: dict[int, list[tuple[int, int, str]]] = {}
     for idx, item in enumerate(outline or []):
         try:
@@ -581,11 +683,41 @@ def _pdf_outline_entries(outline, page_count: int) -> list[tuple[int, int, str]]
         if title.lower() in JUNK_TITLE:
             continue
         by_level.setdefault(level, []).append((page, idx, title))
-    for level in sorted(by_level):
-        entries = by_level[level]
-        if len(entries) >= 2:
-            return sorted(entries, key=lambda e: (e[0], e[1]))
-    return []
+    return by_level
+
+
+def _outline_max_chapter_pages(entries, page_count: int) -> int:
+    """同页书签合并成组后，返回最长的单章页数跨度。"""
+    starts: list[int] = []
+    for page, _idx, _title in sorted(entries, key=lambda e: (e[0], e[1])):
+        if not starts or starts[-1] != page:
+            starts.append(page)
+    if not starts:
+        return 0
+    longest = 0
+    for k, start in enumerate(starts):
+        end = starts[k + 1] - 1 if k + 1 < len(starts) else page_count
+        longest = max(longest, end - start + 1)
+    return longest
+
+
+def _pdf_outline_entries(outline, page_count: int) -> list[tuple[int, int, str]]:
+    """选切章层级；返回按页码排序的 (页码, 原序, 标题)。
+
+    从最浅且有效条目 >=2 的层级开始。若该层存在单章跨越 >= 全书页数 50%
+    （某一章吞掉大半本书），且存在更深的可用层级（有效条目 >=2），则下钻到
+    下一可用层级并重复检查；否则保持该层。
+    """
+    by_level = _outline_level_entries(outline, page_count)
+    levels = [lv for lv in sorted(by_level) if len(by_level[lv]) >= 2]
+    if not levels:
+        return []
+    chosen = levels[0]
+    for deeper in levels[1:]:
+        if _outline_max_chapter_pages(by_level[chosen], page_count) * 2 < page_count:
+            break
+        chosen = deeper
+    return sorted(by_level[chosen], key=lambda e: (e[0], e[1]))
 
 
 def split_pdf_chapters(

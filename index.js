@@ -880,6 +880,132 @@ function bookmarkList(data, id) {
     .sort((a, b) => Number(a.no) - Number(b.no))
 }
 
+/** 从书签文件中移除整本书的条目；文件不存在或没有条目时不创建、不报错。 */
+async function removeBookmarkEntries(library, id) {
+  const data = await loadBookmarks(library)
+  if (!Object.prototype.hasOwnProperty.call(data, id)) return
+  delete data[id]
+  await saveBookmarks(library, data)
+}
+
+/** 清理学习缓存 generated 下属于这本书的键（id|...），保留其他缓存。 */
+async function removeBookLearningCache(library, id) {
+  const file = path.join(library, '.readkit', 'learning-cache.json')
+  let raw
+  try {
+    raw = await readFile(file, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return
+    throw error
+  }
+  let data
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    // 缓存损坏可安全重建，不阻塞书目移除。
+    return
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return
+  const generated = data.generated
+  if (!generated || typeof generated !== 'object' || Array.isArray(generated)) return
+  const prefix = `${id}|`
+  let changed = false
+  for (const key of Object.keys(generated)) {
+    if (key.startsWith(prefix)) {
+      delete generated[key]
+      changed = true
+    }
+  }
+  if (!changed) return
+  await writeFile(file, JSON.stringify(data, null, 2))
+}
+
+/**
+ * /readkit/api/remove 精确路由：POST / DELETE，查询参数 id=书目录名。
+ * 只删除书库内的副本（含派生文件），不触碰源文件。
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {{library: string}} config
+ */
+async function handleRemove(req, res, config) {
+  try {
+    const method = req.method ?? ''
+    if (method !== 'POST' && method !== 'DELETE') {
+      sendNodeJson(res, 405, { ok: false, error: 'method not allowed' }, { allow: 'POST, DELETE' })
+      return
+    }
+    let id
+    try {
+      id = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('id') ?? ''
+    } catch {
+      sendNodeJson(res, 400, { ok: false, error: 'invalid url' })
+      return
+    }
+    if (
+      typeof id !== 'string'
+      || id.length === 0
+      || id.startsWith('.')
+      || id.includes('..')
+      || id.includes('/')
+      || id.includes('\\')
+      || id.includes('\u0000')
+      || id !== path.basename(id)
+    ) {
+      sendNodeJson(res, 400, { ok: false, error: 'invalid book id' })
+      return
+    }
+    let dir
+    try {
+      dir = bookDir(config.library, id)
+    } catch {
+      sendNodeJson(res, 400, { ok: false, error: 'invalid book id' })
+      return
+    }
+    let info
+    try {
+      info = await stat(dir)
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+        sendNodeJson(res, 404, { ok: false, error: 'book not found' })
+        return
+      }
+      throw error
+    }
+    if (!info.isDirectory()) {
+      sendNodeJson(res, 404, { ok: false, error: 'book not found' })
+      return
+    }
+    try {
+      const meta = await stat(path.join(dir, '00_meta.json'))
+      if (!meta.isFile()) {
+        sendNodeJson(res, 404, { ok: false, error: 'book not found' })
+        return
+      }
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+        sendNodeJson(res, 404, { ok: false, error: 'book not found' })
+        return
+      }
+      throw error
+    }
+    clearBookTextCache()
+    await rm(dir, { recursive: true, force: true })
+    await removeBookmarkEntries(config.library, id)
+    await removeBookLearningCache(config.library, id)
+    sendNodeJson(res, 200, { ok: true, id })
+  } catch (error) {
+    try {
+      if (!res.headersSent) {
+        sendNodeJson(res, 500, { ok: false, error: briefError(error) })
+      } else if (!res.writableEnded) {
+        res.end()
+      }
+    } catch {
+      // 连接已断开
+    }
+  }
+}
+
 /**
  * /readkit/api/bookmarks 精确路由：GET 读取、POST 新增/覆盖、DELETE 删除。
  * @param {import('node:http').IncomingMessage} req
@@ -1065,8 +1191,25 @@ async function handleImport(req, res, config) {
       }
       let book = null
       if (id) {
+        let meta = null
         try {
-          const meta = JSON.parse(await readFile(path.join(config.library, id, '00_meta.json'), 'utf8'))
+          meta = JSON.parse(await readFile(path.join(config.library, id, '00_meta.json'), 'utf8'))
+        } catch {
+          meta = null
+        }
+        if (meta) {
+          const chapterCount = meta.chapters ?? (meta.toc?.length ?? 0)
+          if (!(Number(chapterCount) > 0)) {
+            // 0 章书（典型是纯图片扫描版 PDF）不留在书库；只清理刚入库的副本。
+            await rm(path.join(config.library, id), { recursive: true, force: true })
+            clearBookTextCache()
+            sendNodeJson(res, 400, {
+              ok: false,
+              code: 'NO_TEXT',
+              error: '没有提取到可读文字（可能是扫描版 PDF）；请先用 readkit_pages 渲染页面转录为 Markdown 再导入',
+            })
+            return
+          }
           const warnings = []
           if (meta.extract?.scanned) warnings.push('SCANNED_PDF')
           if ((meta.chars ?? 0) < 500) warnings.push('LOW_TEXT')
@@ -1074,11 +1217,9 @@ async function handleImport(req, res, config) {
             id,
             title: meta.book ?? id,
             chars: meta.chars ?? 0,
-            chapters: meta.chapters ?? (meta.toc?.length ?? 0),
+            chapters: chapterCount,
             warnings,
           }
-        } catch {
-          book = null
         }
       }
       sendNodeJson(res, 200, { ok: true, book, output })
@@ -1362,6 +1503,13 @@ export function apply(ctx, config = {}) {
     path: '/readkit/api/bookmarks',
     handler: (request, response) => handleBookmarks(request, response, resolved),
   }), 'readkit: bookmarks')
+
+  // 移除书籍：POST / DELETE，只删书库副本与关联缓存，用精确 handler 路由。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/readkit/api/remove',
+    handler: (request, response) => handleRemove(request, response, resolved),
+  }), 'readkit: remove book')
 
   // 学习层（查词/生词本/FSRS 复习/注释与混读生成/TTS/导出）：单一精确路由，可选 DSH 服务按请求读取。
   const learningHandler = createLearningHandler(ctx, resolved, {

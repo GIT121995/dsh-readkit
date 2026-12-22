@@ -22,6 +22,7 @@ window.__ModuleLoader__.load({
       EMPTY_FILE: 'import.errorEmpty',
       INGEST_FAILED: 'import.errorIngest',
       IMPORT_FAILED: 'import.errorGeneric',
+      NO_TEXT: 'import.errorNoText',
     }
     const WARNING_KEYS = {
       SCANNED_PDF: 'import.warnScanned',
@@ -299,6 +300,11 @@ window.__ModuleLoader__.load({
         'shelf.empty': '书库是空的。点右上角“添加书籍”导入一本。',
         'shelf.loading': '读取书库…',
         'book.chapters': '章',
+        'book.remove': '移除',
+        'book.removing': '移除中…',
+        'book.removeTitle': '从书库移除这本书（不删除原文件）',
+        'book.removeConfirm': '从书库移除《{title}》？只会删除书库中的副本（含章节、译文、插图本、笔记等派生文件），不会删除原文件。',
+        'book.removeFailed': '移除失败，请稍后重试。',
         'chapter.pages': '第 {pages} 页',
         'reader.back': '← 目录',
         'reader.loading': '读取原文…',
@@ -334,6 +340,7 @@ window.__ModuleLoader__.load({
         'import.errorUnauthorized': '登录状态已失效，请刷新页面后重试。',
         'import.errorNetwork': '无法连接本机服务，请刷新页面后重试。',
         'import.errorGeneric': '导入失败，请稍后重试。',
+        'import.errorNoText': '没有提取到可读文字（可能是扫描版 PDF）；请先用 readkit_pages 渲染页面转录为 Markdown 再导入。',
         'import.warnScanned': '疑似扫描版：几乎没有可提取的文字，当前只导入了极少量内容。扫描页需要先转写为文字再导入。',
         'import.warnLowText': '提取到的文字很少，可能是加密、图片版或提取失败。',
         'import.warnOther': '导入时出现提示，请检查书籍内容。',
@@ -461,6 +468,11 @@ window.__ModuleLoader__.load({
         'shelf.empty': 'The library is empty. Use Add book above to import one.',
         'shelf.loading': 'Loading library…',
         'book.chapters': 'chapters',
+        'book.remove': 'Remove',
+        'book.removing': 'Removing…',
+        'book.removeTitle': 'Remove this book from the library (the original file is kept)',
+        'book.removeConfirm': 'Remove “{title}” from the library? Only the library copy (chapters, translations, illustrated editions, notes and other derived files) is deleted; the original file is not touched.',
+        'book.removeFailed': 'Could not remove the book. Try again.',
         'chapter.pages': 'p. {pages}',
         'reader.back': '← Contents',
         'reader.loading': 'Loading text…',
@@ -496,6 +508,7 @@ window.__ModuleLoader__.load({
         'import.errorUnauthorized': 'Your sign-in has expired. Refresh the page and try again.',
         'import.errorNetwork': 'Could not reach the local service. Refresh the page and try again.',
         'import.errorGeneric': 'Import failed. Try again.',
+        'import.errorNoText': 'No readable text could be extracted (the PDF may be scanned). Render the pages with readkit_pages, transcribe them to Markdown, then import again.',
         'import.warnScanned': 'Likely a scanned PDF: almost no text could be extracted, so only a minimal amount was imported. Scanned pages need to be transcribed to text before importing.',
         'import.warnLowText': 'Very little text was extracted. The file may be encrypted, image-based, or failed to extract.',
         'import.warnOther': 'The import returned a notice; check the book content.',
@@ -635,6 +648,15 @@ window.__ModuleLoader__.load({
         display: 'flex', alignItems: 'baseline', gap: 8, width: '100%',
         padding: '7px 10px', border: 'none', borderRadius: 6, background: 'none',
         color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer',
+      },
+      bookRow: { display: 'flex', alignItems: 'center', gap: 4 },
+      bookRowMain: { flex: '1 1 auto', minWidth: 0, width: 'auto' },
+      bookRemove: {
+        flex: '0 0 auto', padding: '2px 8px',
+        border: '1px solid var(--dsw-alias-state-error-primary, #d33)',
+        borderRadius: 11, background: 'transparent',
+        color: 'var(--dsw-alias-state-error-primary, #d33)',
+        font: 'inherit', fontSize: '0.88em', cursor: 'pointer', whiteSpace: 'nowrap',
       },
       title: { flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
       meta: { flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em' },
@@ -1333,6 +1355,8 @@ window.__ModuleLoader__.load({
       const [importing, setImporting] = useState('')
       const [importError, setImportError] = useState('')
       const [added, setAdded] = useState(null)
+      const [removing, setRemoving] = useState('')
+      const [removeError, setRemoveError] = useState('')
       const [openId, setOpenId] = useState(null)
       const [library, setLibrary] = useState('')
       const [learningView, setLearningView] = useState(null)
@@ -1389,6 +1413,41 @@ window.__ModuleLoader__.load({
           setImportError(String(error?.message ?? error))
         } finally {
           setImporting('')
+        }
+      }
+
+      async function removeBook(book) {
+        if (!book || !book.id || removing) return
+        const id = String(book.id)
+        const title = String(book.title ?? id)
+        const confirmed = typeof window !== 'undefined' && typeof window.confirm === 'function'
+          ? window.confirm(fill(t('book.removeConfirm'), { title }))
+          : false
+        if (!confirmed) return
+        setRemoveError('')
+        setRemoving(id)
+        try {
+          let response
+          try {
+            response = await fetch(`/readkit/api/remove?id=${encodeURIComponent(id)}`, { method: 'POST' })
+          } catch {
+            throw new Error(t('book.removeFailed'))
+          }
+          let data = null
+          try { data = await response.json() } catch { /* 非 JSON 错误响应 */ }
+          if (!response.ok || !data?.ok) {
+            const message = typeof data?.error === 'string' ? data.error.trim() : ''
+            throw new Error(message || t('book.removeFailed'))
+          }
+          setBooks(previous => Array.isArray(previous)
+            ? previous.filter(item => item && item.id !== id)
+            : previous)
+          setOpenId(current => (current === id ? null : current))
+          setAdded(current => (current && current.id === id ? null : current))
+        } catch (error) {
+          setRemoveError(String(error?.message ?? error) || t('book.removeFailed'))
+        } finally {
+          setRemoving('')
         }
       }
 
@@ -1449,6 +1508,7 @@ window.__ModuleLoader__.load({
                 t(WARNING_KEYS[warning] ?? 'import.warnOther'))))
           : null,
         importError ? h('div', { style: styles.error, role: 'alert' }, `${t('import.failed')}: ${importError}`) : null,
+        removeError ? h('div', { 'data-readkit-remove-error': '', style: styles.error, role: 'alert' }, removeError) : null,
         h('div', { style: learningView ? { ...styles.body, display: 'none' } : styles.body },
           failed
             ? h('div', { style: styles.error }, `${t('error')}: ${failed}`)
@@ -1466,6 +1526,8 @@ window.__ModuleLoader__.load({
                     library,
                     askAI,
                     onToggle: () => setOpenId(openId === book.id ? null : book.id),
+                    removing: removing === book.id,
+                    onRemove: () => removeBook(book),
                   })),
         ),
         learningView === 'wordbook'
@@ -1478,13 +1540,23 @@ window.__ModuleLoader__.load({
     }
 
     /** 一本书：展开目录。 */
-    function BookRow({ book, t, open, onToggle, revision, workspaceId, library, askAI }) {
+    function BookRow({ book, t, open, onToggle, revision, workspaceId, library, askAI, removing, onRemove }) {
       const percent = book.chapters ? Math.round((book.done / book.chapters) * 100) : 0
 
       return h('div', null,
-        h(Row, { onClick: onToggle },
-          h('span', { style: styles.title }, `${open ? '▾' : '▸'} ${book.title}`),
-          h('span', { style: styles.meta }, `${book.done}/${book.chapters} ${t('book.chapters')}`),
+        h('div', { style: styles.bookRow },
+          h(Row, { onClick: onToggle, extraStyle: styles.bookRowMain },
+            h('span', { style: styles.title }, `${open ? '▾' : '▸'} ${book.title}`),
+            h('span', { style: styles.meta }, `${book.done}/${book.chapters} ${t('book.chapters')}`),
+          ),
+          h('button', {
+            type: 'button',
+            'data-readkit-remove-book': book.id,
+            disabled: Boolean(removing),
+            title: t('book.removeTitle'),
+            onClick: onRemove,
+            style: { ...styles.bookRemove, ...(removing ? styles.addBusy : {}) },
+          }, removing ? t('book.removing') : t('book.remove')),
         ),
         h('div', { style: styles.progress },
           h('div', { style: { ...styles.progressFill, width: `${percent}%` } }),

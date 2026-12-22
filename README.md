@@ -48,7 +48,7 @@ When installed via npm, the plugin package directory may be replaced during upgr
 
 **`readkit_pages`** — renders scanned PDFs to PNG and returns absolute image paths so the model can transcribe by viewing the images directly. **No OCR**: tables, table-of-contents hierarchy and layout are all preserved.
 
-**PDF support** — Text PDFs are extracted from the PyMuPDF text layer. When bookmarks/outline entries are available, chapters follow the bookmark hierarchy (the shallowest level with at least two valid entries), and entries starting on the same page are merged into one chapter with their titles kept in order; otherwise ingestion falls back to the heading/length splitter. Bookmark chapters record a 1-based physical page range (for example `12-30`), shown as source pages in the table of contents, at the top of the reader, and in `readkit toc`. Two-column pages are ordered left column then right column. Scanned PDFs do not use local OCR; `readkit_pages` still renders page PNGs for a multimodal model.
+**PDF support** — Text PDFs are extracted from the PyMuPDF text layer. When bookmarks/outline entries are available, chapters follow the bookmark hierarchy (the shallowest level with at least two valid entries; if one chapter at that level covers at least 50% of the pages, the next deeper level is used instead), and entries starting on the same page are merged into one chapter with their titles kept in order. Without usable bookmarks, ingestion detects headings by font size (ignoring running headers/footers and page numbers) before falling back to the original heading/length splitter. Bookmark or font-size chapters record a 1-based physical page range (for example `12-30`), shown as source pages in the table of contents, at the top of the reader, and in `readkit toc`. Two-column pages are ordered left column then right column. Scanned PDFs do not use local OCR; `readkit_pages` still renders page PNGs for a multimodal model, and importing a scanned PDF that yields zero chapters fails explicitly and cleans up the empty book.
 
 **`readkit_translate`** — translates a foreign-language chapter into Simplified Chinese, aligns it by paragraph and writes it to disk (parameters: `action`, `book`, `chapter`, `file`, `glossaryFile`):
 
@@ -72,7 +72,7 @@ Both tools invoke the built-in engine and return JSON text consistent with `read
 
 After refreshing the page, a "Reading library" card appears in the right sidebar. Click it to see:
 
-- **Shelf**: one row per book, showing `read/total chapters` and a progress bar
+- **Shelf**: one row per book, showing `read/total chapters` and a progress bar; each book has a **Remove book** button that, after confirmation, deletes the library copy (chapters, translations, illustrated editions, notes, bookmarks) without deleting the original file
 - **Table of contents**: click a book title to expand chapters; ✅/⬜ marks read status and the word count is on the right; PDF bookmark chapters also show their source pages (for example "p. 12-30")
 - **Original text**: click a chapter to read it directly in the panel — **it does not go through the model, does not consume context, and does not spend tokens**; PDF bookmark chapters show their source pages at the top of the reader
 - **Previous / next chapter**: switch buttons are provided at both the top and the end of a chapter; the buttons are automatically disabled at the first/last chapter
@@ -87,9 +87,10 @@ After refreshing the page, a "Reading library" card appears in the right sidebar
 - **Add book**: click "Add book" in the top-right corner of the panel and choose a local EPUB / PDF / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2 (≤ 50 MB)
   - The Host saves a temporary file and calls `readkit.py ingest`; on success the shelf refreshes automatically and the new book is expanded
   - Import failures and scanned-PDF hints are shown in the panel in the UI language
+  - A scanned/image-only PDF that yields zero chapters is rejected with an explicit `NO_TEXT` error and the empty book directory is removed; transcribe it with `readkit_pages` / `render` to Markdown and import that instead
   - Importing a book with the same name again overwrites the existing chapters
 
-The shelf, table of contents and original text come from the read-only API `GET /readkit/api/{books,book,chapter}`, which reads files under `library/` directly. Full-book search uses `GET /readkit/api/search?id=<book name>&q=<keyword>`, bookmarks use `GET / POST / DELETE /readkit/api/bookmarks` and are stored in `<library>/.readkit/bookmarks.json`. Adding a book uses `POST /readkit/api/import?name=<file name>` and requires the current Web login session.
+The shelf, table of contents and original text come from the read-only API `GET /readkit/api/{books,book,chapter}`, which reads files under `library/` directly. Full-book search uses `GET /readkit/api/search?id=<book name>&q=<keyword>`, bookmarks use `GET / POST / DELETE /readkit/api/bookmarks` and are stored in `<library>/.readkit/bookmarks.json`. Adding a book uses `POST /readkit/api/import?name=<file name>`, removing one uses `POST / DELETE /readkit/api/remove?id=<book name>`; both require the current Web login session.
 
 The panel still focuses on "viewing and flipping"; the learning layer's word lookup and generation only call the DSH model when you explicitly click; explanations, grading and quizzes still stay in the conversation.
 

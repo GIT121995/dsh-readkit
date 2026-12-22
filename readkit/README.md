@@ -221,7 +221,7 @@ For the Agent-facing workflow, visual consistency, and security boundaries, see 
 ## PDF chapters, source pages and column order
 
 - **Text layer**: text PDFs are extracted from the PyMuPDF text layer; running headers and footers are cleaned automatically.
-- **Bookmark chapters**: when a PDF has a usable bookmark outline, `ingest` splits chapters along the bookmark hierarchy — it picks the shallowest level with at least two valid entries and runs each chapter from its start page to the page before the next bookmark; bookmarks that start on the same page are merged into one chapter with their titles kept in order. Body text before the first bookmark becomes a preface chapter when it is long enough. Without usable bookmarks, ingestion falls back to the original heading/length splitting rules.
+- **Bookmark chapters**: when a PDF has a usable bookmark outline, `ingest` splits chapters along the bookmark hierarchy — it picks the shallowest level with at least two valid entries, and if one chapter at that level covers at least 50% of the pages (for example a shallow Contents entry swallowing the whole book) it descends to the next usable level. Each chapter runs from its start page to the page before the next bookmark; bookmarks that start on the same page are merged into one chapter with their titles kept in order. Body text before the first bookmark becomes a preface chapter when it is long enough. Without usable bookmarks, ingestion detects headings by font size (lines clearly larger than the body size, ignoring running headers/footers and page numbers) and splits by those; with no recognizable headings it falls back to the original heading/length splitting rules.
 - **Source pages**: bookmark chapters carry a `pages` field in `toc[]` in `00_meta.json` (1-based physical PDF pages, e.g. `"12-30"`); `readkit toc`, the panel's table of contents and the top of the reader all show the source pages.
 - **Two-column order**: two-column pages are ordered left column, then right column, top to bottom within each column; single-column pages keep their original order.
 
@@ -232,6 +232,7 @@ python readkit.py render "扫描版.pdf" --pages 1-14
 ```
 
 Render each page to PNG, then **have a multimodal model read the images and transcribe them directly**, write it as markdown, and `ingest` it.
+When the panel imports an image-only PDF that yields zero chapters, it returns a `NO_TEXT` error and removes the empty book directory; render and transcribe it first.
 
 Why not use an OCR engine (RapidOCR / Tesseract / PaddleOCR):
 
@@ -248,6 +249,7 @@ For something on the scale of 14 pages, reading images is both accurate and easy
 ## Tuning
 
 - **Chapters too fragmented/too coarse**: `ingest --min-chars 400` merges more aggressively; `--max-chars 20000` makes each chapter smaller (easier to read one chapter at a time).
+- **Bookshelf cleanup**: in the reading panel each book has a Remove book button (with confirmation) that deletes only the library copy, including derived files, and keeps the original file; importing a 0-chapter scanned PDF is rejected with `NO_TEXT`.
 - **Formulas/figures lost**: plain-text extraction cannot get images. For technical books, keep the original PDF and refer back to it for figures and formulas.
 
 ## Design principles
