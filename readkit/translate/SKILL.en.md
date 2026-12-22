@@ -2,14 +2,14 @@
 
 **English** | [简体中文](SKILL.md)
 
-Translate **foreign-language chapters** in a readkit book library into **Simplified Chinese**, then publish them after aligning them paragraph by paragraph with the source. Translations are derived files: the source and `chapters/` are never modified. Based on them, the book library panel provides three reading modes: Original, Bilingual comparison, and Chinese-only translation.
+Translate **foreign-language chapters** in a readkit book library into **Simplified Chinese**, then publish them after aligning them paragraph by paragraph with the source. Translations are derived files: the source and `chapters/` are never modified. Based on them, the book library panel enables the "Parallel" and "Chinese-only" reading modes.
 
 > **Translate first, then illustrate**: If a foreign-language chapter has no ready translation, `readkit_illustrate init` errors and refuses to proceed. To create an illustrated edition, first complete the translation with this skill and `publish`, then use the `readkit-illustrate` skill.
 
 ## When to use
 
 - The user wants a foreign-language book or chapter translated into Simplified Chinese, for example “translate chapter 5 into Chinese”.
-- A new conversation opened after clicking “Translate to Chinese” in the book library panel (the prompt includes `readkit-translate`, the book directory, and the chapter number).
+- The user asks in the conversation to translate a chapter (the "Translate to Chinese" button in the book library panel runs directly inside the panel without using this skill).
 - You need to check whether a translation is stale, retranslate it, or add or update glossary entries.
 
 This skill only performs **whole-chapter, paragraph-aligned** translation. It does not summarize, rewrite, or translate selected passages, and you must not modify the source text along the way.
@@ -151,7 +151,7 @@ Key fields returned on success: `ok`, `chapter`, `title`, `titleZh`, `blocks`, `
 
 - You may call `list` once more to confirm that the chapter has `status:"ready"`, `stale:false`, and `blocks` matching the source.
 - Report to the user (in Chinese): the book title/book directory, the chapter number and original chapter title, the Chinese title `titleZh`, the number of paragraph blocks, the translation output path `targetFile`, and whether the glossary was updated. If you reused an existing translation or handled a stale translation, mention that as well.
-- After the user refreshes the book library panel, all three modes are visible; bookmarks and search still locate text by the source.
+- After the user refreshes the book library panel or reopens the chapter, the new Parallel/Chinese-only modes are visible; bookmarks and search still locate text by the source.
 
 ## Checklist
 

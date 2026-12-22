@@ -40,6 +40,9 @@
   "files": [
     "index.js",
     "learning.js",
+    "studio-llm.js",
+    "studio.js",
+    "illustrator.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -57,7 +60,7 @@
     "readkit/illustrate"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check client.js && node --check learning.js"
+    "check": "node --check index.js && node --check client.js && node --check learning.js && node --check studio-llm.js && node --check studio.js && node --check illustrator.js"
   },
   "dsh": {
     "bundle": {

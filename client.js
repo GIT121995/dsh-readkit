@@ -1,16 +1,17 @@
 /**
- * readkit — 右侧栏「读书库」面板（Client 端）。
+ * readkit — 右侧栏「读书库」单面板阅读工作台（Client 端）。
  *
- * 书架上点一本书看章节与进度，点一章直接读原文。
- * 面板可直接添加本地书籍（POST 到 Host 入库），书架与原文取 /readkit/api/*。
- * 阅读原文不经过模型、不占上下文。
+ * 一个面板的视图栈：书架 → 目录 → 阅读器 → 插图本；生词本 / 复习为同级视图。
+ * 原文、译文、中外对照、中混英、英混中、难词注释都在阅读器顶部的模式栏里；
+ * 翻译、插图本、问问 AI 都在面板内完成，不再新开对话或跳转会话。
+ * 阅读原文不经过模型、不占上下文；只有用户显式点击的动作才会调用模型。
  */
 window.__ModuleLoader__.load({
   id: 'dsh-readkit',
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useState, useEffect, useRef } = React
+    const { useState, useEffect, useRef, useCallback, useLayoutEffect } = React
 
     const NS = 'readkit'
     const ACCEPT = '.epub,.pdf,.docx,.txt,.md,.markdown,.html,.htm,.xhtml,.mobi,.azw3,.fb2'
@@ -32,15 +33,21 @@ window.__ModuleLoader__.load({
     const fill = (template, values) => String(template).replace(/\{(\w+)\}/g, (match, key) => (
       values[key] === undefined ? match : String(values[key])
     ))
+    // 视图栈里允许出现的地方：书架、目录、阅读器、插图本、生词本、复习。
+    const READING_MODES = ['original', 'parallel', 'zh', 'mixed-zh-en', 'mixed-en-zh', 'annotate']
+    const STUDY_MODES = new Set(['annotate', 'mixed-zh-en', 'mixed-en-zh'])
+    const isStudyMode = (mode) => STUDY_MODES.has(mode)
+    const STUDIO_BASE = '/readkit/api/studio'
+    const nextFrame = (callback) => {
+      try {
+        if (typeof requestAnimationFrame === 'function') return requestAnimationFrame(callback)
+      } catch { /* ignore */ }
+      return setTimeout(callback, 0)
+    }
     // 插图本版本名形如 05-v2；取最大版本号。
     const editionVersionOf = (edition) => {
       const match = /-v(\d+)$/i.exec(String(edition?.edition ?? ''))
       return match ? Number(match[1]) : 0
-    }
-    const joinPath = (base, name) => {
-      const root = String(base ?? '').replace(/[\\/]+$/, '')
-      const sep = root.includes('\\') ? '\\' : '/'
-      return `${root}${sep}${name}`
     }
     // ------------------------------------------------------------ 学习层公共工具
     const LEARNING_BASE = '/readkit/api/learning'
@@ -268,38 +275,110 @@ window.__ModuleLoader__.load({
         nextDueAt: nextDue === null ? null : new Date(nextDue).toISOString(),
       }
     }
-    // 面板里章节正文的滚动容器可能是 Reader 自带的 body，也可能是外层书架 body。
-    const findScrollContainer = (start) => {
-      let el = start
-      while (el && el !== document.documentElement && el !== document.body) {
-        const style = getComputedStyle(el)
-        if ((style.overflowY === 'auto' || style.overflowY === 'scroll')
-          && el.scrollHeight > el.clientHeight + 4) {
-          return el
-        }
-        el = el.parentElement
-      }
-      return document.scrollingElement || document.documentElement
-    }
-    const scrollViewportOf = (scroller) => {
-      if (!scroller || scroller === document.scrollingElement) {
-        return { top: 0, bottom: window.innerHeight, height: window.innerHeight }
-      }
-      const rect = scroller.getBoundingClientRect()
-      return { top: rect.top, bottom: rect.bottom, height: rect.height }
-    }
     const importErrorText = (t, status, data) => {
       if (status === 401 || status === 403) return t('import.errorUnauthorized')
       const key = ERROR_KEYS[String(data?.code ?? '')]
       return key ? t(key) : t('import.errorGeneric')
     }
-    // locale 字典是扁平的点号键，与宿主其它插件一致。
+    // 按空行把纯文本拆成段落，同时保留每段在原文里的字符区间（用于搜索命中高亮）。
+    const splitParagraphs = (source) => {
+      const text = String(source ?? '')
+      const parts = []
+      const pushPart = (from, to) => {
+        let start = from
+        let end = to
+        while (start < end && /\s/.test(text[start])) start += 1
+        while (end > start && /\s/.test(text[end - 1])) end -= 1
+        if (end > start) parts.push({ text: text.slice(start, end), start, end })
+      }
+      const re = /\n[ \t]*\n+/g
+      let last = 0
+      let match
+      while ((match = re.exec(text)) !== null) {
+        pushPart(last, match.index)
+        last = match.index + match[0].length
+      }
+      pushPart(last, text.length)
+      if (parts.length === 0 && text.trim().length > 0) {
+        const trimmed = text.trim()
+        const start = text.indexOf(trimmed)
+        parts.push({ text: trimmed, start, end: start + trimmed.length })
+      }
+      return parts
+    }
+    // 把客户端传来的对话裁剪到 Host 可接受的规模（约 20 条 / 24k 字符），并保证最后一条是用户消息。
+    const trimAskHistory = (messages) => {
+      let list = (Array.isArray(messages) ? messages : [])
+        .filter(message => message && (message.role === 'user' || message.role === 'assistant'))
+        .map(message => ({ role: message.role, content: String(message.content ?? '') }))
+      if (list.length > 20) list = list.slice(list.length - 20)
+      let total = list.reduce((sum, message) => sum + message.content.length, 0)
+      while (list.length > 1 && total > 24000) {
+        total -= list[0].content.length
+        list = list.slice(1)
+      }
+      while (list.length > 1 && list[0].role !== 'user') list = list.slice(1)
+      return list
+    }
+
+    // ------------------------------------------------------------ 图标（authored inline SVG）
+    // 统一 16px 网格、1.5 描边、圆端点；所有图标都随 currentColor 着色，不依赖外部字体或图片。
+    const ICON_SHAPES = {
+      chevronLeft: ['M9.8 3.2 5 8l4.8 4.8'],
+      chevronRight: ['M6.2 3.2 11 8l-4.8 4.8'],
+      close: ['M4 4l8 8', 'M12 4l-8 8'],
+      search: ['M6.7 10.4a3.7 3.7 0 1 0 0-7.4 3.7 3.7 0 0 0 0 7.4Z', 'M9.4 9.4 13 13'],
+      bookmark: ['M4.4 2.6h7.2v10.8L8 10.8l-3.6 2.6z'],
+      bookmarkFilled: ['M4.4 2.6h7.2v10.8L8 10.8l-3.6 2.6z'],
+      expand: ['M2.6 6V2.6H6', 'M13.4 6V2.6H10', 'M2.6 10v3.4H6', 'M13.4 10v3.4H10'],
+      collapse: ['M5.6 2.9V5.6H2.9', 'M10.4 2.9V5.6h2.7', 'M5.6 13.1V10.4H2.9', 'M10.4 13.1V10.4h2.7'],
+      ask: ['M2.8 3.3h10.4v6.6H8.2L5.2 12.3V9.9H2.8z'],
+      image: ['M2.7 3.2h10.6v9.6H2.7z', 'M2.9 10.9 6 8.1l2.1 1.9 1.7-1.4 3.2 2.7', 'M5.6 6.3a.9.9 0 1 0 0-1.8.9.9 0 0 0 0 1.8Z'],
+      refresh: ['M13 8a5 5 0 1 1-1.4-3.5', 'M13.2 2.8v2.6h-2.6'],
+      plus: ['M8 3.2v9.6', 'M3.2 8h9.6'],
+      check: ['M3 8.3 6.4 11.4 13 4.6'],
+      arrowLeft: ['M12.8 8H3.4', 'M7 3.6 2.6 8 7 12.4'],
+      arrowRight: ['M3.2 8h9.4', 'M9 3.6 13.4 8 9 12.4'],
+      speak: ['M2.8 6h2.1L7.6 3.7v8.6L4.9 9.9H2.8z', 'M9.8 5.6a3.4 3.4 0 0 1 0 4.8', 'M11.5 4.1a5.8 5.8 0 0 1 0 7.8'],
+      book: ['M2.6 4.1c1.8-.8 3.6-.8 5.4 0v7.8c-1.8-.8-3.6-.8-5.4 0z', 'M13.4 4.1c-1.8-.8-3.6-.8-5.4 0v7.8c1.8-.8 3.6-.8 5.4 0z'],
+      wordbook: ['M3.4 2.6h7.2v10.8H3.4z', 'M3.4 5.4h7.2', 'M6 2.6v10.8'],
+      cards: ['M2.6 4.2h7v8.2h-7z', 'M5.4 2.6h8v8.2', 'M4.4 6.6h3.4', 'M4.4 8.6h2.4'],
+      square: ['M3.4 3.4h9.2v9.2H3.4z'],
+      dot: ['M8 9.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8Z'],
+      star: ['M8 2.4l1.7 3.5 3.8.5-2.8 2.7.7 3.8L8 11.1 4.6 12.9l.7-3.8L2.5 6.4l3.8-.5z'],
+    }
+    function Icon({ name, size = 14, className }) {
+      const shapes = ICON_SHAPES[name] || ICON_SHAPES.dot
+      const filled = name === 'bookmarkFilled' || name === 'dot'
+      return h('svg', {
+        className: className ? `rk-icon ${className}` : 'rk-icon',
+        viewBox: '0 0 16 16',
+        width: size,
+        height: size,
+        fill: filled ? 'currentColor' : 'none',
+        stroke: 'currentColor',
+        strokeWidth: filled ? 0 : 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+        focusable: 'false',
+      }, shapes.map((d, index) => h('path', { key: index, d })))
+    }
+
+    // ------------------------------------------------------------ 文案（zh / en 成对）
+    // locale 字典是扁平的点号键，与宿主其它插件一致；新增字符串都同时提供中英文。
     const dictionaries = {
       zh: {
         'tab.title': '读书库',
-        'tab.description': '书架、原文/译文三模式阅读与插图本；可直接添加本地书籍',
-        'shelf.empty': '书库是空的。点右上角“添加书籍”导入一本。',
+        'tab.description': '书架、原文/译文/混读阅读与插图本；可直接添加本地书籍',
+        'error': '读取失败',
+        'common.retry': '重试',
+        'common.close': '关闭',
         'shelf.loading': '读取书库…',
+        'shelf.empty': '书库是空的。点右上角“添加书籍”导入一本。',
+        'shelf.back': '书架',
+        'shelf.backTitle': '返回书架',
+        'book.loadFailed': '读取书籍目录失败，请稍后重试。',
         'book.chapters': '章',
         'book.remove': '移除',
         'book.removing': '移除中…',
@@ -307,27 +386,67 @@ window.__ModuleLoader__.load({
         'book.removeConfirm': '从书库移除《{title}》？只会删除书库中的副本（含章节、译文、插图本、笔记等派生文件），不会删除原文件。',
         'book.removeFailed': '移除失败，请稍后重试。',
         'chapter.pages': '第 {pages} 页',
-        'reader.back': '← 目录',
+        'chapter.words': '{chars} 字',
+        'chapter.label': '第 {no} 章',
+        'chapter.translationReady': '译文已就绪',
+        'chapter.translationStale': '译文待更新',
+        'chapter.translationNone': '尚无译文',
+        'chapter.zhSource': '中文原章',
+        'reader.back': '目录',
+        'reader.backTitle': '返回书籍目录',
         'reader.loading': '读取原文…',
         'reader.prev': '上一章',
         'reader.next': '下一章',
         'reader.end': '本章完',
-        'search.placeholder': '搜索全书…',
-        'search.button': '搜索',
-        'search.clear': '清除',
-        'search.searching': '搜索中…',
-        'search.empty': '没有找到匹配内容',
-        'search.results': '找到 {count} 条结果',
-        'search.truncated': '仅显示前 {shown} 条，共 {total} 条',
-        'search.line': '第 {line} 行',
-        'search.failed': '搜索失败，请稍后重试。',
-        'bookmark.section': '书签',
-        'bookmark.empty': '还没有书签',
-        'bookmark.add': '☆ 书签',
-        'bookmark.remove': '★ 已加书签',
-        'bookmark.addTitle': '加入书签',
-        'bookmark.removeTitle': '移除书签',
-        'bookmark.failed': '书签操作失败，请稍后重试。',
+        'reader.studyReturn': '返回原文',
+        'mode.group': '阅读方式',
+        'mode.original': '原文',
+        'mode.parallel': '中外对照',
+        'mode.zh': '纯中文',
+        'mode.mixedZhEn': '中混英',
+        'mode.mixedEnZh': '英混中',
+        'mode.annotate': '难词注释',
+        'mode.whyLoading': '正在读取章节…',
+        'mode.whyError': '章节未能读取',
+        'mode.whyZhChapter': '中文原章无需翻译',
+        'mode.whyNeedTranslate': '先译成中文',
+        'mode.whyNotAligned': '译文段落尚未对齐',
+        'mode.whyNoEnglishBase': '中文原章没有英文底本',
+        'mode.whyNoAnnotate': '中文原章无需难词注释',
+        'translate.button': '译成中文',
+        'translate.retranslate': '重新翻译',
+        'translate.title': '在面板内把这一章译成简体中文',
+        'translate.hint': '本章还没有中文译文。',
+        'translate.staleHint': '原文有变化，可以重新翻译本章。',
+        'warning.aligned': '译文段落与原文尚未对齐，暂不提供中外对照。',
+        'warning.stale': '原文已变化，译文或插图本可能已过时。',
+        'illustrated.mark': '已有插图本',
+        'illustration.open': '看插图本',
+        'illustration.generate': '做成插图本',
+        'illustration.openTitle': '打开这一章的插图本',
+        'illustration.generateTitle': '在面板内为这一章制作插图本',
+        'illustration.loading': '正在读取插图本列表…',
+        'illustration.newtab': '在新标签打开',
+        'illustration.back': '返回章节',
+        'illustration.frameTitle': '插图本',
+        'ask.button': '问问 AI',
+        'ask.title': '问问 AI · 本章',
+        'ask.failed': '问 AI 失败，请稍后重试。',
+        'ask.first': '帮读这一章',
+        'ask.placeholder': '追问这一章…',
+        'ask.send': '发送',
+        'ask.stop': '停止',
+        'ask.clear': '清空',
+        'ask.close': '关闭',
+        'ask.retry': '重试',
+        'ask.thinking': '正在思考…',
+        'ask.stopped': '已停止生成。',
+        'ask.empty': '可以就这一章继续提问。',
+        'ask.roleUser': '你',
+        'ask.roleAssistant': 'AI',
+        'ask.selectionHint': '已带入当前选段',
+        'refresh.button': '刷新',
+        'refresh.title': '重新读取章节、译文与插图本列表',
         'import.button': '添加书籍',
         'import.busy': '导入中…',
         'import.formats': '支持 EPUB / PDF / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2，单本不超过 50 MB',
@@ -346,42 +465,26 @@ window.__ModuleLoader__.load({
         'import.warnLowText': '提取到的文字很少，可能是加密、图片版或提取失败。',
         'import.warnOcr': '已用 OCR 识别扫描页；识别结果可能有少量错误，建议对照原文。',
         'import.warnOther': '导入时出现提示，请检查书籍内容。',
-        'ask.button': '问问 AI',
-        'ask.busy': '打开中…',
-        'ask.title': '新开一个对话，让 AI 帮读这一章',
-        'ask.failed': '打开 AI 对话失败，请稍后重试。',
-        'ask.unavailable': '暂时无法确定当前工作区或书库路径，请刷新页面后重试。',
-        'ask.prompt': '请帮我读《{book}》的这一章（readkit 章节号 {no}，标题「{title}」）。\n书目录：{dir}\n请用 readkit 工具读取这一章原文（本章约 {chars} 字，内容长时可把 show 的 head 设得足够大或分段读），然后用通俗的话带我读：\n1. 用几句话概括这一章讲了什么；\n2. 梳理本章的核心内容、关键信息与逻辑关系（如果是故事，也说明人物与情节）；\n3. 指出值得注意的细节、伏笔、术语、难点或值得追问的地方。\n只依据原文，不确定的地方请直接说明。最后用一两句话告诉我这一章最值得记住的点。',
-        'mode.original': '原文',
-        'mode.parallel': '中外对照',
-        'mode.zh': '纯中文翻译',
-        'translate.button': '译成中文',
-        'translate.busy': '打开中…',
-        'translate.title': '新开一个对话，把这一章译成简体中文',
-        'translate.notice': '已在新对话中开始翻译，完成后点“刷新”查看。',
-        'translate.prompt': '请用 readkit-translate 技能把《{book}》的这一章译成简体中文并对齐落盘（readkit 章节号 {no}，标题「{title}」）。\n书目录：{dir}\n请先加载 readkit-translate 技能，用 readkit 工具读取这一章原文（约 {chars} 字；内容长时可把 show 的 head 设得足够大或分段读），再按要求翻译并用 readkit_translate 发布。译文首行写中文标题，段落与原文一一对应，不要改写原文。完成后告诉我章节号、标题、块数与译文路径。',
-        'illustration.open': '看插图本',
-        'illustration.generate': '做成插图本',
-        'illustration.openTitle': '打开这一章的插图本',
-        'illustration.generateTitle': '新开一个对话，为这一章制作插图本',
-        'illustration.busy': '打开中…',
-        'illustration.notice': '已在新对话中开始制作插图本，完成后点“刷新”查看。',
-        'illustration.newtab': '在新标签打开',
-        'illustration.back': '← 返回章节',
-        'illustration.frameTitle': '插图本',
-        'illustrate.prompt': '请用 readkit-illustrate 技能为《{book}》的这一章制作插图本（readkit 章节号 {no}，标题「{title}」）。\n书目录：{dir}\n请先加载 readkit-illustrate 技能。外文若无译文先翻译：如果这一章是外文且还没有就绪译文，先用 readkit-translate 技能翻译并发布；然后用 readkit 工具读取正文，按模板生成单文件 HTML 并通过 readkit_illustrate 发布。完成后告诉我版本号、标题与插图数。',
-        'refresh.button': '刷新',
-        'refresh.title': '重新读取章节与插图本列表',
-        'generation.notice': '已在新对话中开始，完成后点“刷新”查看。',
-        'warning.aligned': '译文段落与原文尚未对齐，暂不提供中外对照。',
-        'warning.stale': '原文已变化，译文或插图本可能已过时。',
-        'illustrated.mark': '已有插图本',
-        'learning.study': '学习',
-        'learning.studyTitle': '打开学习视图：难词注释或中英混读',
+        'search.placeholder': '搜索全书…',
+        'search.button': '搜索',
+        'search.clear': '清除',
+        'search.searching': '搜索中…',
+        'search.empty': '没有找到匹配内容',
+        'search.results': '找到 {count} 条结果',
+        'search.truncated': '仅显示前 {shown} 条，共 {total} 条',
+        'search.line': '第 {line} 行',
+        'search.failed': '搜索失败，请稍后重试。',
+        'bookmark.section': '书签',
+        'bookmark.empty': '还没有书签',
+        'bookmark.add': '书签',
+        'bookmark.remove': '已加书签',
+        'bookmark.addTitle': '加入书签',
+        'bookmark.removeTitle': '移除书签',
+        'bookmark.failed': '书签操作失败，请稍后重试。',
         'learning.wordbook': '生词本',
         'learning.review': '复习',
-        'learning.close': '← 返回',
-        'learning.closeTitle': '返回之前的内容',
+        'learning.close': '返回',
+        'learning.closeTitle': '返回上一级',
         'study.title': '学习阅读',
         'study.mode.annotate': '难词注释',
         'study.mode.mixed': '中英混读',
@@ -396,11 +499,11 @@ window.__ModuleLoader__.load({
         'study.ratioHint': '仅中英混读使用，5-30',
         'study.generate': '生成',
         'study.generating': '生成中…',
-        'study.close': '← 返回阅读',
-        'study.empty': '选择模式、等级（和比例）后点“生成”，只在点击时请求模型。',
+        'study.close': '返回原文',
+        'study.empty': '选好等级后点“生成”，只在点击时请求模型。',
         'study.configLoading': '检查模型服务…',
         'study.unavailable': '模型服务不可用：当前无法生成学习内容。',
-        'study.configError': '读取模型配置失败，请关闭后重新打开重试。',
+        'study.configError': '读取模型配置失败，请稍后重试。',
         'study.generateFailed': '生成失败，请稍后重试。',
         'study.invalidResult': '生成结果格式不正确，请稍后重试。',
         'study.warningFallback': '部分段落未能生成标记，已回退为底本文本（{count} 段）。',
@@ -421,7 +524,7 @@ window.__ModuleLoader__.load({
         'lookup.loading': '查词中…',
         'lookup.failed': '查词失败，请稍后重试。',
         'lookup.close': '关闭',
-        'lookup.speak': '🔊 发音',
+        'lookup.speak': '发音',
         'lookup.save': '加入生词本',
         'lookup.saving': '保存中…',
         'lookup.saved': '已收藏',
@@ -446,7 +549,7 @@ window.__ModuleLoader__.load({
         'review.title': '复习',
         'review.loading': '读取到期卡片…',
         'review.empty': '现在没有到期的卡片，稍后再来复习吧。',
-        'review.done': '这一轮复习完了 🎉',
+        'review.done': '这一轮复习完了',
         'review.doneSub': '到期的词已按记忆强度排到下次。',
         'review.error': '操作失败，请稍后重试。',
         'review.gradeFailed': '评分失败，请稍后重试。',
@@ -459,16 +562,48 @@ window.__ModuleLoader__.load({
         'review.grade.4': '简单',
         'review.promptNeutral': '还记得这个词的意思吗？',
         'review.progress': '第 {index} / {total} 张',
-        'review.speak': '🔊 发音',
+        'review.speak': '发音',
         'review.stats': '到期 {due} · 新词 {fresh} · 共 {total}',
         'review.finishedCount': '本轮完成 {count} 张',
-        'error': '读取失败',
+        'immersive.enter': '沉浸阅读',
+        'immersive.exit': '退出沉浸',
+        'immersive.unavailable': '当前环境不支持全屏阅读',
+        'job.translateTitle': '面板内翻译',
+        'job.illustrateTitle': '插图本',
+        'job.stage.queued': '排队中',
+        'job.stage.init': '准备中',
+        'job.stage.translating': '正在翻译',
+        'job.stage.publishing': '正在发布',
+        'job.stage.planning': '正在规划插图',
+        'job.stage.figures': '正在绘制插图',
+        'job.stage.assembling': '正在排版',
+        'job.stage.done': '已完成',
+        'job.stage.error': '失败',
+        'job.stage.cancelled': '已取消',
+        'job.translateDone': '译文已完成，可切换中外对照或纯中文阅读。',
+        'job.illustrateDone': '插图本已完成。',
+        'job.failed': '任务失败，请重试。',
+        'job.cancelled': '已取消',
+        'job.cancel': '取消',
+        'job.dismiss': '关闭',
+        'job.retry': '重试',
+        'job.starting': '正在开始…',
+        'job.startFailed': '无法开始任务，请稍后重试。',
+        'job.notFound': '任务不存在或已过期。',
+        'job.pollFailed': '无法读取任务进度，请稍后重试。',
+        'job.cancelFailed': '无法取消任务，请稍后重试。',
       },
       en: {
         'tab.title': 'Reading library',
-        'tab.description': 'Bookshelf, original/translated modes and illustrated editions; add local books here',
-        'shelf.empty': 'The library is empty. Use Add book above to import one.',
+        'tab.description': 'Bookshelf, original/translated/mixed reading and illustrated editions; add local books here',
+        'error': 'Request failed',
+        'common.retry': 'Retry',
+        'common.close': 'Close',
         'shelf.loading': 'Loading library…',
+        'shelf.empty': 'The library is empty. Use Add book above to import one.',
+        'shelf.back': 'Shelf',
+        'shelf.backTitle': 'Back to the bookshelf',
+        'book.loadFailed': 'Could not load the book’s contents. Try again.',
         'book.chapters': 'chapters',
         'book.remove': 'Remove',
         'book.removing': 'Removing…',
@@ -476,27 +611,67 @@ window.__ModuleLoader__.load({
         'book.removeConfirm': 'Remove “{title}” from the library? Only the library copy (chapters, translations, illustrated editions, notes and other derived files) is deleted; the original file is not touched.',
         'book.removeFailed': 'Could not remove the book. Try again.',
         'chapter.pages': 'p. {pages}',
-        'reader.back': '← Contents',
+        'chapter.words': '{chars} words',
+        'chapter.label': 'Chapter {no}',
+        'chapter.translationReady': 'Translation ready',
+        'chapter.translationStale': 'Translation out of date',
+        'chapter.translationNone': 'No translation',
+        'chapter.zhSource': 'Chinese source',
+        'reader.back': 'Contents',
+        'reader.backTitle': 'Back to the contents',
         'reader.loading': 'Loading text…',
         'reader.prev': 'Previous',
         'reader.next': 'Next',
         'reader.end': 'End of chapter',
-        'search.placeholder': 'Search this book…',
-        'search.button': 'Search',
-        'search.clear': 'Clear',
-        'search.searching': 'Searching…',
-        'search.empty': 'No matches',
-        'search.results': '{count} matches',
-        'search.truncated': 'Showing first {shown} of {total}',
-        'search.line': 'line {line}',
-        'search.failed': 'Search failed. Try again.',
-        'bookmark.section': 'Bookmarks',
-        'bookmark.empty': 'No bookmarks yet',
-        'bookmark.add': '☆ Bookmark',
-        'bookmark.remove': '★ Bookmarked',
-        'bookmark.addTitle': 'Add bookmark',
-        'bookmark.removeTitle': 'Remove bookmark',
-        'bookmark.failed': 'Bookmark action failed. Try again.',
+        'reader.studyReturn': 'Back to original',
+        'mode.group': 'Reading mode',
+        'mode.original': 'Original',
+        'mode.parallel': 'Bilingual',
+        'mode.zh': 'Chinese',
+        'mode.mixedZhEn': 'Chinese + English',
+        'mode.mixedEnZh': 'English + Chinese',
+        'mode.annotate': 'Word glosses',
+        'mode.whyLoading': 'Loading chapter…',
+        'mode.whyError': 'The chapter could not be loaded',
+        'mode.whyZhChapter': 'The chapter is already Chinese',
+        'mode.whyNeedTranslate': 'Translate to Chinese first',
+        'mode.whyNotAligned': 'The translation is not paragraph-aligned yet',
+        'mode.whyNoEnglishBase': 'No English source text for this Chinese chapter',
+        'mode.whyNoAnnotate': 'Word glosses need a non-Chinese chapter',
+        'translate.button': 'Translate to Chinese',
+        'translate.retranslate': 'Translate again',
+        'translate.title': 'Translate this chapter into Simplified Chinese inside the panel',
+        'translate.hint': 'This chapter has no Chinese translation yet.',
+        'translate.staleHint': 'The source changed; you can translate this chapter again.',
+        'warning.aligned': 'The translation is not paragraph-aligned with the original, so the bilingual view is unavailable.',
+        'warning.stale': 'The original text has changed; the translation or illustrated edition may be out of date.',
+        'illustrated.mark': 'Illustrated edition available',
+        'illustration.open': 'View illustrated edition',
+        'illustration.generate': 'Make illustrated edition',
+        'illustration.openTitle': 'Open the illustrated edition of this chapter',
+        'illustration.generateTitle': 'Make an illustrated edition of this chapter inside the panel',
+        'illustration.loading': 'Loading illustrated editions…',
+        'illustration.newtab': 'Open in new tab',
+        'illustration.back': 'Back to chapter',
+        'illustration.frameTitle': 'Illustrated edition',
+        'ask.button': 'Ask AI',
+        'ask.title': 'Ask AI · this chapter',
+        'ask.failed': 'Ask AI failed. Try again.',
+        'ask.first': 'Help me read this chapter',
+        'ask.placeholder': 'Ask a follow-up about this chapter…',
+        'ask.send': 'Send',
+        'ask.stop': 'Stop',
+        'ask.clear': 'Clear',
+        'ask.close': 'Close',
+        'ask.retry': 'Retry',
+        'ask.thinking': 'Thinking…',
+        'ask.stopped': 'Generation stopped.',
+        'ask.empty': 'Ask anything about this chapter.',
+        'ask.roleUser': 'You',
+        'ask.roleAssistant': 'AI',
+        'ask.selectionHint': 'Uses your current selection',
+        'refresh.button': 'Refresh',
+        'refresh.title': 'Reload the chapter, translation and illustrated editions',
         'import.button': 'Add book',
         'import.busy': 'Importing…',
         'import.formats': 'EPUB / PDF / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2, up to 50 MB',
@@ -515,42 +690,26 @@ window.__ModuleLoader__.load({
         'import.warnLowText': 'Very little text was extracted. The file may be encrypted, image-based, or failed to extract.',
         'import.warnOcr': 'Scanned pages were read with OCR; the text may contain a few recognition errors—check against the original.',
         'import.warnOther': 'The import returned a notice; check the book content.',
-        'ask.button': 'Ask AI',
-        'ask.busy': 'Opening…',
-        'ask.title': 'Open a new conversation and ask AI to help read this chapter',
-        'ask.failed': 'Could not open the AI conversation. Try again.',
-        'ask.unavailable': 'The current workspace or library path is unavailable. Refresh the page and try again.',
-        'ask.prompt': 'Help me read this chapter of “{book}” (readkit chapter {no}, titled “{title}”).\nBook directory: {dir}\nUse the readkit tool to read the chapter text (about {chars} characters; if it is long, set show’s head large enough or read it in parts), then walk me through it in plain language:\n1. Summarize what this chapter is about in a few sentences.\n2. Lay out the chapter’s core content, key information, and logic (for a story, cover the characters and plot as well).\n3. Point out notable details, foreshadowing, terms, difficult spots, or useful questions to explore.\nBase your answer only on the text, and state clearly when something is uncertain. Finish with one or two sentences on the one thing worth remembering from this chapter.',
-        'mode.original': 'Original',
-        'mode.parallel': 'Bilingual',
-        'mode.zh': 'Chinese only',
-        'translate.button': 'Translate to Chinese',
-        'translate.busy': 'Opening…',
-        'translate.title': 'Open a new conversation to translate this chapter into Simplified Chinese',
-        'translate.notice': 'Started translating in a new conversation. Click Refresh when it finishes.',
-        'translate.prompt': 'Use the readkit-translate skill to translate this chapter of “{book}” into Simplified Chinese and publish it aligned (readkit chapter {no}, titled “{title}”).\nBook directory: {dir}\nLoad the readkit-translate skill first, read the chapter with the readkit tool (about {chars} characters; if it is long, set show’s head large enough or read it in parts), translate it as the skill requires, and publish it with readkit_translate. Start the translation with a Chinese title line and keep paragraphs aligned one-to-one with the original; do not rewrite the original. When done, report the chapter number, title, block count, and translation path.',
-        'illustration.open': 'View illustrated edition',
-        'illustration.generate': 'Make illustrated edition',
-        'illustration.openTitle': 'View the illustrated edition of this chapter',
-        'illustration.generateTitle': 'Open a new conversation to make an illustrated edition of this chapter',
-        'illustration.busy': 'Opening…',
-        'illustration.notice': 'Started making the illustrated edition in a new conversation. Click Refresh when it finishes.',
-        'illustration.newtab': 'Open in new tab',
-        'illustration.back': '← Back to chapter',
-        'illustration.frameTitle': 'Illustrated edition',
-        'illustrate.prompt': 'Use the readkit-illustrate skill to make an illustrated edition of this chapter of “{book}” (readkit chapter {no}, titled “{title}”).\nBook directory: {dir}\nLoad the readkit-illustrate skill first. If the text is in a foreign language without a translation, translate it first: when this chapter is in a foreign language and has no published translation yet, translate and publish it with the readkit-translate skill before continuing. Then read the text with the readkit tool, build a single-file HTML edition from the templates, and publish it with readkit_illustrate. When done, report the edition, title, and figure count.',
-        'refresh.button': 'Refresh',
-        'refresh.title': 'Reload the chapter and the illustrated editions',
-        'generation.notice': 'Started in a new conversation. Click Refresh when it finishes.',
-        'warning.aligned': 'The translation is not paragraph-aligned with the original, so the bilingual view is unavailable.',
-        'warning.stale': 'The original text has changed; the translation or illustrated edition may be out of date.',
-        'illustrated.mark': 'Illustrated edition available',
-        'learning.study': 'Study',
-        'learning.studyTitle': 'Open the study view: word glosses or mixed Chinese-English',
+        'search.placeholder': 'Search this book…',
+        'search.button': 'Search',
+        'search.clear': 'Clear',
+        'search.searching': 'Searching…',
+        'search.empty': 'No matches',
+        'search.results': '{count} matches',
+        'search.truncated': 'Showing first {shown} of {total}',
+        'search.line': 'line {line}',
+        'search.failed': 'Search failed. Try again.',
+        'bookmark.section': 'Bookmarks',
+        'bookmark.empty': 'No bookmarks yet',
+        'bookmark.add': 'Bookmark',
+        'bookmark.remove': 'Bookmarked',
+        'bookmark.addTitle': 'Add bookmark',
+        'bookmark.removeTitle': 'Remove bookmark',
+        'bookmark.failed': 'Bookmark action failed. Try again.',
         'learning.wordbook': 'Wordbook',
         'learning.review': 'Review',
-        'learning.close': '← Back',
-        'learning.closeTitle': 'Return to the previous view',
+        'learning.close': 'Back',
+        'learning.closeTitle': 'Back to the previous view',
         'study.title': 'Study reading',
         'study.mode.annotate': 'Word glosses',
         'study.mode.mixed': 'Mixed Chinese-English',
@@ -562,14 +721,14 @@ window.__ModuleLoader__.load({
         'study.direction.enZhTitle': 'English source base, Chinese replacements',
         'study.level': 'Level',
         'study.ratio': 'Ratio',
-        'study.ratioHint': 'Used by mixed mode, 5-30',
+        'study.ratioHint': 'Used by mixed reading, 5-30',
         'study.generate': 'Generate',
         'study.generating': 'Generating…',
-        'study.close': '← Back to reading',
-        'study.empty': 'Pick a mode, level (and ratio), then click Generate. The model is only called when you click.',
+        'study.close': 'Back to original',
+        'study.empty': 'Pick a level, then click Generate. The model is only called on click.',
         'study.configLoading': 'Checking the model service…',
         'study.unavailable': 'Model service unavailable: study content cannot be generated right now.',
-        'study.configError': 'Could not read the model config. Close and reopen to retry.',
+        'study.configError': 'Could not read the model config. Try again later.',
         'study.generateFailed': 'Generation failed. Try again.',
         'study.invalidResult': 'The generated result is not in the expected format. Try again.',
         'study.warningFallback': 'Some blocks could not be marked and fell back to the source text ({count} blocks).',
@@ -590,7 +749,7 @@ window.__ModuleLoader__.load({
         'lookup.loading': 'Looking up…',
         'lookup.failed': 'Lookup failed. Try again.',
         'lookup.close': 'Close',
-        'lookup.speak': '🔊 Pronounce',
+        'lookup.speak': 'Pronounce',
         'lookup.save': 'Add to wordbook',
         'lookup.saving': 'Saving…',
         'lookup.saved': 'Saved',
@@ -615,7 +774,7 @@ window.__ModuleLoader__.load({
         'review.title': 'Review',
         'review.loading': 'Loading due cards…',
         'review.empty': 'No cards are due right now. Come back later.',
-        'review.done': 'Review round complete 🎉',
+        'review.done': 'Review round complete',
         'review.doneSub': 'Due words have been scheduled by memory strength.',
         'review.error': 'Action failed. Try again.',
         'review.gradeFailed': 'Grading failed. Try again.',
@@ -628,403 +787,703 @@ window.__ModuleLoader__.load({
         'review.grade.4': 'Easy',
         'review.promptNeutral': 'Do you remember what this word means?',
         'review.progress': 'Card {index} of {total}',
-        'review.speak': '🔊 Pronounce',
+        'review.speak': 'Pronounce',
         'review.stats': '{due} due · {fresh} new · {total} total',
         'review.finishedCount': 'Completed {count} cards this round',
-        'error': 'Request failed',
+        'immersive.enter': 'Immersive reading',
+        'immersive.exit': 'Exit immersive',
+        'immersive.unavailable': 'Full-screen reading is not available here',
+        'job.translateTitle': 'In-panel translation',
+        'job.illustrateTitle': 'Illustrated edition',
+        'job.stage.queued': 'Queued',
+        'job.stage.init': 'Starting',
+        'job.stage.translating': 'Translating',
+        'job.stage.publishing': 'Publishing',
+        'job.stage.planning': 'Planning illustrations',
+        'job.stage.figures': 'Drawing illustrations',
+        'job.stage.assembling': 'Assembling',
+        'job.stage.done': 'Done',
+        'job.stage.error': 'Failed',
+        'job.stage.cancelled': 'Cancelled',
+        'job.translateDone': 'Translation ready. Switch to Bilingual or Chinese to read it.',
+        'job.illustrateDone': 'Illustrated edition ready.',
+        'job.failed': 'The task failed. Try again.',
+        'job.cancelled': 'Cancelled',
+        'job.cancel': 'Cancel',
+        'job.dismiss': 'Dismiss',
+        'job.retry': 'Retry',
+        'job.starting': 'Starting…',
+        'job.startFailed': 'Could not start the task. Try again.',
+        'job.notFound': 'The task no longer exists.',
+        'job.pollFailed': 'Could not read task progress. Try again.',
+        'job.cancelFailed': 'Could not cancel the task. Try again.',
       },
     }
 
-    const styles = {
-      root: {
-        display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0,
-        color: 'var(--dsw-alias-label-primary, #1a1a1a)',
-        fontSize: 'var(--dsh-content-font-size-secondary, 13px)', lineHeight: 1.6,
-      },
-      bar: {
-        display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px',
-        flexWrap: 'wrap', rowGap: 6,
-        borderBottom: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.08))', flex: '0 0 auto',
-      },
-      body: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', paddingBottom: 16 },
-      row: {
-        display: 'flex', alignItems: 'baseline', gap: 8, width: '100%',
-        padding: '7px 10px', border: 'none', borderRadius: 6, background: 'none',
-        color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer',
-      },
-      bookRow: { display: 'flex', alignItems: 'center', gap: 4 },
-      bookRowMain: { flex: '1 1 auto', minWidth: 0, width: 'auto' },
-      bookRemove: {
-        flex: '0 0 auto', padding: '2px 8px',
-        border: '1px solid var(--dsw-alias-state-error-primary, #d33)',
-        borderRadius: 11, background: 'transparent',
-        color: 'var(--dsw-alias-state-error-primary, #d33)',
-        font: 'inherit', fontSize: '0.88em', cursor: 'pointer', whiteSpace: 'nowrap',
-      },
-      title: { flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-      meta: { flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em' },
-      progress: {
-        height: 3, borderRadius: 2, margin: '2px 10px 0',
-        background: 'var(--dsw-alias-border-l2, rgba(0,0,0,.08))',
-      },
-      progressFill: { height: '100%', borderRadius: 2, background: 'var(--dsw-alias-state-business-primary, #2f6bff)' },
-      text: {
-        margin: 0, padding: '10px 14px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-        fontFamily: 'inherit', fontSize: 'var(--dsh-content-font-size-secondary, 13px)', lineHeight: 1.8,
-      },
-      note: { padding: '16px 12px', color: 'var(--dsw-alias-label-tertiary, #8a8a8a)' },
-      error: {
-        padding: '12px', color: 'var(--dsw-alias-state-error-primary, #d33)',
-        overflowWrap: 'anywhere', wordBreak: 'break-word',
-      },
-      add: {
-        flex: '0 0 auto', padding: '3px 10px', border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-        borderRadius: 13, background: 'transparent', color: 'var(--dsw-alias-label-secondary, #555)',
-        font: 'inherit', fontSize: '0.92em', cursor: 'pointer',
-      },
-      addBusy: { opacity: 0.55, cursor: 'default' },
-      ask: {
-        flex: '0 0 auto', padding: '2px 9px',
-        border: '1px solid var(--dsw-alias-state-business-primary, #2f6bff)',
-        borderRadius: 12, background: 'transparent',
-        color: 'var(--dsw-alias-state-business-primary, #2f6bff)',
-        font: 'inherit', fontSize: '0.92em', cursor: 'pointer', whiteSpace: 'nowrap',
-      },
-      askBusy: { opacity: 0.55, cursor: 'default' },
-      navRow: {
-        display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px 8px',
-        borderBottom: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.08))', flex: '0 0 auto',
-      },
-      navButton: {
-        flex: '0 0 auto', padding: '1px 8px',
-        border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-        borderRadius: 11, background: 'transparent',
-        color: 'var(--dsw-alias-label-secondary, #555)',
-        font: 'inherit', fontSize: '0.92em', cursor: 'pointer', whiteSpace: 'nowrap',
-      },
-      navButtonOff: { opacity: 0.35, cursor: 'default' },
-      navPosition: {
-        flex: '1 1 auto', minWidth: 0, textAlign: 'center', whiteSpace: 'nowrap',
-        color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em',
-      },
-      status: { padding: '8px 12px 0', color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em' },
-      warning: { padding: '8px 12px 0', color: 'var(--dsw-alias-state-warn-label, #dd8629)', fontSize: '0.92em' },
-      back: { padding: '2px 6px' },
-      searchBox: {
-        display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
-        padding: '8px 12px 4px', flex: '0 0 auto',
-      },
-      searchInput: {
-        flex: '1 1 120px', minWidth: 0, padding: '4px 8px',
-        border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-        borderRadius: 12, background: 'transparent', color: 'inherit',
-        font: 'inherit', fontSize: '0.92em',
-      },
-      searchButton: {
-        flex: '0 0 auto', padding: '3px 10px',
-        border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-        borderRadius: 12, background: 'transparent',
-        color: 'var(--dsw-alias-label-secondary, #555)',
-        font: 'inherit', fontSize: '0.92em', cursor: 'pointer', whiteSpace: 'nowrap',
-      },
-      searchResults: { paddingBottom: 4 },
-      result: {
-        display: 'block', width: '100%', padding: '6px 12px', border: 'none',
-        borderRadius: 6, background: 'none', color: 'inherit', font: 'inherit',
-        textAlign: 'left', cursor: 'pointer',
-      },
-      resultHead: { display: 'flex', alignItems: 'baseline', gap: 8 },
-      resultTitle: {
-        flex: '1 1 auto', minWidth: 0, overflow: 'hidden',
-        textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-      },
-      resultContext: {
-        marginTop: 2, color: 'var(--dsw-alias-label-secondary, #555)',
-        fontSize: '0.92em', wordBreak: 'break-word',
-      },
-      mark: {
-        background: 'var(--dsw-alias-state-warn-bg, rgba(255, 208, 0, .35))',
-        color: 'inherit', borderRadius: 2, padding: '0 1px',
-      },
-      bookmarks: {
-        padding: '4px 8px 8px',
-        borderBottom: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.08))',
-      },
-      sectionTitle: {
-        display: 'flex', alignItems: 'baseline', gap: 8, padding: '4px',
-        color: 'var(--dsw-alias-label-secondary, #555)', fontSize: '0.92em',
-      },
-      bookmarkRow: {
-        display: 'block', width: '100%', padding: '5px 8px', border: 'none',
-        borderRadius: 6, background: 'none', color: 'inherit', font: 'inherit',
-        textAlign: 'left', cursor: 'pointer',
-      },
-      bookmarkHead: { display: 'flex', alignItems: 'baseline', gap: 8, width: '100%' },
-      bookmarkExcerpt: {
-        color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em',
-        whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-      },
-      bookmarkEmpty: { padding: '4px 8px', color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em' },
-      endNav: {
-        display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8,
-        padding: '18px 14px 24px', marginTop: 8,
-        borderTop: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.08))',
-      },
-      endLabel: { color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em' },
-      endButtons: { display: 'flex', alignItems: 'center', gap: 10 },
-      endPosition: { color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em' },
-      hit: {
-        background: 'var(--dsw-alias-state-warn-bg, rgba(255, 208, 0, .35))',
-        color: 'inherit', borderRadius: 2, padding: '0 1px',
-      },
-      actionRow: {
-        display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
-        padding: '0 12px 6px', flex: '0 0 auto',
-      },
-      modeGroup: { display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' },
-      modeButton: {
-        flex: '0 0 auto', padding: '2px 9px',
-        border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-        borderRadius: 12, background: 'transparent',
-        color: 'var(--dsw-alias-label-secondary, #555)',
-        font: 'inherit', fontSize: '0.92em', cursor: 'pointer', whiteSpace: 'nowrap',
-      },
-      modeButtonActive: {
-        // 覆盖完整的 border shorthand，避免与 modeButton 的 border 混用导致 React 开发版告警。
-        border: '1px solid var(--dsw-alias-state-business-primary, #2f6bff)',
-        background: 'var(--dsw-alias-state-business-primary, #2f6bff)',
-        color: '#fff',
-      },
-      actionButton: {
-        flex: '0 0 auto', padding: '2px 9px',
-        border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-        borderRadius: 12, background: 'transparent',
-        color: 'var(--dsw-alias-label-secondary, #555)',
-        font: 'inherit', fontSize: '0.92em', cursor: 'pointer', whiteSpace: 'nowrap',
-      },
-      pair: {
-        display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-        gap: 10, padding: '8px 14px',
-        borderBottom: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.06))',
-      },
-      pairCol: {
-        minWidth: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-        fontFamily: 'inherit', fontSize: 'var(--dsh-content-font-size-secondary, 13px)', lineHeight: 1.8,
-      },
-      block: {
-        margin: 0, padding: '8px 14px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-        fontFamily: 'inherit', fontSize: 'var(--dsh-content-font-size-secondary, 13px)', lineHeight: 1.8,
-      },
-      zhTitle: {
-        padding: '12px 14px 4px', fontWeight: 600, fontSize: '1.05em',
-        whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-      },
-      notice: {
-        padding: '6px 12px 0', color: 'var(--dsw-alias-label-secondary, #555)',
-        fontSize: '0.92em', flex: '0 0 auto',
-      },
-      viewer: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' },
-      viewerBar: {
-        display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-        padding: '8px 12px', flex: '0 0 auto',
-        borderBottom: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.08))',
-      },
-      viewerTitle: {
-        flex: '1 1 auto', minWidth: 0, overflow: 'hidden',
-        textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        color: 'var(--dsw-alias-label-secondary, #555)',
-      },
-      newTabLink: {
-        flex: '0 0 auto', color: 'var(--dsw-alias-state-business-primary, #2f6bff)',
-        fontSize: '0.92em', textDecoration: 'none', whiteSpace: 'nowrap',
-      },
-      frame: {
-        flex: '1 1 auto', width: '100%', minHeight: 320, border: 0,
-        background: '#fff', display: 'block',
-      },
-      illustratedMark: {
-        flex: '0 0 auto', color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em',
-      },
-      // ---------------------------------------------------------- 学习层样式
-      learningBody: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', paddingBottom: 16 },
-      learningView: { padding: '6px 0 0' },
-      learningHeader: {
-        display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap',
-        padding: '6px 12px 4px',
-      },
-      learningActions: {
-        display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
-        padding: '2px 12px 8px',
-      },
-      linkButton: {
-        flex: '0 0 auto', padding: '3px 10px',
-        border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-        borderRadius: 12, background: 'transparent',
-        color: 'var(--dsw-alias-label-secondary, #555)',
-        font: 'inherit', fontSize: '0.92em', cursor: 'pointer',
-        textDecoration: 'none', whiteSpace: 'nowrap',
-      },
-      wordItem: {
-        display: 'flex', flexDirection: 'column', gap: 4,
-        padding: '8px 12px',
-        borderBottom: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.06))',
-      },
-      wordHead: {
-        display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap',
-        minWidth: 0, wordBreak: 'break-word', overflowWrap: 'anywhere',
-      },
-      wordEn: { fontWeight: 600, wordBreak: 'break-word' },
-      wordZh: {
-        color: 'var(--dsw-alias-label-secondary, #555)', wordBreak: 'break-word',
-        overflowWrap: 'anywhere',
-      },
-      wordExample: {
-        color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em',
-        wordBreak: 'break-word', overflowWrap: 'anywhere',
-      },
-      lookup: {
-        position: 'fixed', right: 16, bottom: 16, zIndex: 30,
-        width: 'min(340px, calc(100vw - 24px))', maxHeight: '60vh', overflowY: 'auto',
-        padding: '10px 12px', borderRadius: 10,
-        background: 'var(--dsw-alias-bg-base, #fff)', color: 'inherit',
-        border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-        boxShadow: '0 8px 24px rgba(0,0,0,.16)',
-        wordBreak: 'break-word', overflowWrap: 'anywhere', fontSize: '0.95em',
-      },
-      lookupHead: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-      lookupWord: {
-        flex: '1 1 auto', minWidth: 0, fontSize: '1.05em', wordBreak: 'break-word',
-      },
-      lookupClose: {
-        flex: '0 0 auto', padding: '0 4px', border: 'none', background: 'transparent',
-        color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', font: 'inherit',
-        fontSize: '1.1em', lineHeight: 1, cursor: 'pointer',
-      },
-      lookupRow: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
-      lookupPhonetic: { color: 'var(--dsw-alias-label-secondary, #555)', fontSize: '0.92em' },
-      lookupPos: { color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em' },
-      lookupMeaning: { marginTop: 4, fontWeight: 500 },
-      lookupLabel: {
-        marginTop: 8, color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.88em',
-      },
-      lookupExample: { marginTop: 2 },
-      lookupExampleZh: { color: 'var(--dsw-alias-label-secondary, #555)' },
-      lookupMnemonic: { marginTop: 6, color: 'var(--dsw-alias-label-secondary, #555)' },
-      lookupActions: {
-        display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 8,
-      },
-      lookupLoading: {
-        marginTop: 6, color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em',
-      },
-      studyView: { paddingBottom: 16 },
-      studyBar: {
-        display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-        padding: '8px 12px 4px',
-      },
-      studyTitle: { flex: '1 1 auto', minWidth: 0 },
-      studyControls: {
-        display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-        padding: '4px 12px 8px',
-      },
-      studyField: {
-        display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', minWidth: 0,
-      },
-      select: {
-        maxWidth: '100%', padding: '2px 6px',
-        border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-        borderRadius: 8, background: 'transparent', color: 'inherit',
-        font: 'inherit', fontSize: '0.92em',
-      },
-      numberInput: {
-        width: 64, padding: '2px 6px',
-        border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-        borderRadius: 8, background: 'transparent', color: 'inherit',
-        font: 'inherit', fontSize: '0.92em',
-      },
-      inputOff: { opacity: 0.5 },
-      studyGenerate: {
-        flex: '0 0 auto', padding: '2px 9px',
-        border: '1px solid var(--dsw-alias-state-business-primary, #2f6bff)',
-        borderRadius: 12, background: 'transparent',
-        color: 'var(--dsw-alias-state-business-primary, #2f6bff)',
-        font: 'inherit', fontSize: '0.92em', cursor: 'pointer', whiteSpace: 'nowrap',
-      },
-      studyBody: { padding: '0 0 8px' },
-      studyBlock: {
-        margin: 0, padding: '8px 14px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-        fontFamily: 'inherit', fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
-        lineHeight: 1.8,
-      },
-      studyMark: {
-        display: 'inline', margin: 0, padding: '0 1px',
-        border: 'none', borderBottom: '1px dashed var(--dsw-alias-state-business-primary, #2f6bff)',
-        borderRadius: 2, background: 'var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.04))',
-        color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer',
-        wordBreak: 'break-word',
-      },
-      reviewMeta: {
-        padding: '2px 12px 6px', color: 'var(--dsw-alias-label-tertiary, #8a8a8a)',
-        fontSize: '0.92em',
-      },
-      reviewFront: {
-        padding: '14px 14px 4px', fontSize: '1.05em', lineHeight: 1.9,
-        whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowWrap: 'anywhere',
-      },
-      reviewBack: {
-        display: 'flex', flexDirection: 'column', gap: 4,
-        margin: '10px 12px', padding: '10px 12px', borderRadius: 8,
-        background: 'var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.04))',
-        wordBreak: 'break-word', overflowWrap: 'anywhere',
-      },
-      reviewWord: { fontSize: '1.05em', fontWeight: 600 },
-      reviewZh: { color: 'var(--dsw-alias-label-secondary, #555)' },
-      reviewExample: { color: 'var(--dsw-alias-label-secondary, #555)', fontSize: '0.92em' },
-      reviewMnemonic: {
-        color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.92em',
-      },
-      reviewActions: {
-        display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
-        padding: '4px 12px 10px',
-      },
-      gradeRow: {
-        display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 6,
-      },
-      gradeButton: {
-        flex: '0 1 auto', display: 'inline-flex', alignItems: 'center', gap: 4,
-        flexWrap: 'wrap', padding: '3px 9px',
-        border: '1px solid var(--dsw-alias-border-l2, rgba(0,0,0,.12))',
-        borderRadius: 12, background: 'transparent', color: 'inherit',
-        font: 'inherit', fontSize: '0.92em', cursor: 'pointer',
-      },
-      gradePreview: {
-        color: 'var(--dsw-alias-label-tertiary, #8a8a8a)', fontSize: '0.88em',
-      },
-      reviewDone: {
-        padding: '16px 12px', color: 'var(--dsw-alias-label-secondary, #555)',
-        wordBreak: 'break-word',
-      },
-    }
+    // ------------------------------------------------------------ 视觉系统（scoped .rk-*）
+    // 纸感阅读面使用暖纸/墨字/衬线体与单一酒红强调色；DSH 外壳（顶栏、按钮、弹层）继续用
+    // --dsw-alias-* 令牌，暗色通过 body[data-ds-dark-theme] 适配。全部内联，无外部资源。
+    const CSS_TEXT = `
+.rk-root{
+  --rk-accent:#8a2e2a;
+  --rk-accent-soft:rgba(138,46,42,.10);
+  --rk-accent-line:rgba(138,46,42,.38);
+  --rk-paper:#f4ecda;
+  --rk-paper-2:#fbf6ea;
+  --rk-paper-ink:#1f261f;
+  --rk-paper-ink-2:#4a4b3f;
+  --rk-paper-ink-3:#6d6a58;
+  --rk-rule:#c8b58e;
+  --rk-rule-soft:rgba(120,94,52,.22);
+  --rk-gold:#a9853f;
+  --rk-navy:#22384d;
+  --rk-mark-bg:rgba(169,133,63,.16);
+  --rk-hit-bg:rgba(226,170,60,.38);
+  --rk-selection:rgba(169,133,63,.32);
+  --rk-serif:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong","SimSun",Georgia,"Times New Roman",serif;
+  --rk-sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
+  position:relative;
+  display:flex;flex-direction:column;
+  height:100%;min-height:0;min-width:0;max-width:100%;overflow:hidden;
+  container-type:inline-size;container-name:rk;
+  color:var(--dsw-alias-label-primary,#1a1a1a);
+  background:var(--dsw-alias-bg-base,#fff);
+  color-scheme:light;
+  font-family:var(--rk-sans);
+  font-size:var(--dsh-content-font-size-secondary,13px);line-height:1.55;
+  -webkit-font-smoothing:antialiased;
+}
+body[data-ds-dark-theme] .rk-root{
+  --rk-accent:#d79a90;
+  --rk-accent-soft:rgba(215,154,144,.12);
+  --rk-accent-line:rgba(215,154,144,.42);
+  --rk-paper:#1d1b17;
+  --rk-paper-2:#221f1a;
+  --rk-paper-ink:#e9e0cd;
+  --rk-paper-ink-2:#c9bfa9;
+  --rk-paper-ink-3:#9e9481;
+  --rk-rule:#544a3a;
+  --rk-rule-soft:rgba(200,181,142,.18);
+  --rk-gold:#c5a46b;
+  --rk-navy:#9ab2c8;
+  --rk-mark-bg:rgba(197,164,107,.16);
+  --rk-hit-bg:rgba(201,160,86,.32);
+  --rk-selection:rgba(197,164,107,.30);
+  color-scheme:dark;
+}
+.rk-root *,.rk-root *::before,.rk-root *::after{box-sizing:border-box}
+.rk-root :where(button,input,select,textarea){font:inherit;color:inherit}
+.rk-root :where(button){cursor:pointer;background:none;border:0;padding:0;margin:0}
+.rk-root :where(button):disabled{cursor:not-allowed}
+.rk-root :where(a){color:inherit}
+.rk-root :focus-visible{outline:2px solid var(--rk-accent);outline-offset:2px}
+.rk-root [hidden]{display:none !important}
+.rk-icon{display:inline-block;flex:0 0 auto;vertical-align:middle}
+.rk-view{flex:1 1 auto;min-height:0;min-width:0;display:flex;flex-direction:column}
+.rk-scroll{flex:1 1 auto;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l3,rgba(0,0,0,.16)) transparent}
+.rk-scroll::-webkit-scrollbar,.rk-ask-messages::-webkit-scrollbar,.rk-lookup::-webkit-scrollbar{width:8px;height:8px}
+.rk-scroll::-webkit-scrollbar-thumb,.rk-ask-messages::-webkit-scrollbar-thumb,.rk-lookup::-webkit-scrollbar-thumb{background:var(--dsw-alias-border-l3,rgba(0,0,0,.16));border-radius:4px}
+.rk-scroll::-webkit-scrollbar-track,.rk-ask-messages::-webkit-scrollbar-track,.rk-lookup::-webkit-scrollbar-track{background:transparent}
+.rk-paper{background-color:var(--rk-paper);color:var(--rk-paper-ink);background-image:linear-gradient(180deg,rgba(255,255,255,.35) 0,rgba(255,255,255,0) 260px)}
+body[data-ds-dark-theme] .rk-paper{background-image:linear-gradient(180deg,rgba(255,255,255,.035) 0,rgba(255,255,255,0) 260px);scrollbar-color:var(--rk-rule) transparent}
+.rk-paper ::selection,.rk-paper::selection{background:var(--rk-selection)}
+.rk-paper .rk-scroll{scrollbar-color:var(--rk-rule) transparent}
+.rk-paper .rk-scroll::-webkit-scrollbar-thumb{background:var(--rk-rule)}
 
-    /** 一行可点击的书 / 章节。 */
-    function Row({ onClick, children, extraStyle, chapterNo, current }) {
-      const [hover, setHover] = useState(false)
+.rk-bar{display:flex;align-items:center;gap:6px;min-height:38px;padding:5px 8px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-base,#fff);flex:0 0 auto;min-width:0}
+.rk-bar-wrap{flex-wrap:wrap;row-gap:4px}
+.rk-bar-context{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:8px;overflow:hidden;padding:0 2px}
+.rk-bar-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-bar-meta{flex:0 0 auto;color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:11.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rk-shelf-title{font-family:var(--rk-serif);font-size:17px;font-weight:700;letter-spacing:.04em;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-bar-actions{display:flex;align-items:center;gap:4px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end}
+
+.rk-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:0 0 auto;min-width:0;padding:4px 8px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary,#555);font-family:var(--rk-sans);font-size:12px;line-height:1.35;white-space:nowrap;cursor:pointer;text-decoration:none}
+.rk-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-btn:active:not(:disabled){background:var(--dsw-alias-interactive-bg-active,rgba(0,0,0,.1))}
+.rk-btn:disabled{opacity:.42}
+.rk-btn-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rk-btn-outline{border-color:var(--dsw-alias-border-l2,rgba(0,0,0,.12))}
+.rk-btn-accent{color:var(--rk-accent);border-color:var(--rk-accent-line)}
+.rk-btn-accent:hover:not(:disabled){background:var(--rk-accent-soft);color:var(--rk-accent)}
+.rk-btn-primary{background:var(--rk-accent);border-color:var(--rk-accent);color:#fff}
+.rk-btn-primary:hover:not(:disabled){background:var(--rk-accent);color:#fff;filter:brightness(1.07)}
+body[data-ds-dark-theme] .rk-btn-primary{color:#1b1713}
+.rk-btn.rk-btn-danger-ghost{color:var(--dsw-alias-state-error-primary,#d33)}
+.rk-btn.rk-btn-danger-ghost:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,rgba(236,19,19,.06));color:var(--dsw-alias-state-error-primary,#d33)}
+.rk-iconbtn{padding:4px;min-width:26px;min-height:26px}
+.rk-back .rk-btn-label{max-width:7em}
+.rk-paper .rk-btn{color:var(--rk-paper-ink-2)}
+.rk-paper .rk-btn:hover:not(:disabled){background:var(--rk-rule-soft);color:var(--rk-paper-ink)}
+.rk-paper .rk-btn-accent{color:var(--rk-accent)}
+.rk-paper .rk-btn-accent:hover:not(:disabled){background:var(--rk-accent-soft);color:var(--rk-accent)}
+.rk-paper .rk-btn-outline{border-color:var(--rk-rule-soft)}
+.rk-paper .rk-btn:disabled{opacity:.45}
+
+.rk-input,.rk-textarea{width:100%;min-width:0;padding:5px 9px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font-family:var(--rk-sans);font-size:12.5px;line-height:1.5}
+.rk-input::placeholder,.rk-textarea::placeholder{color:var(--dsw-alias-label-tertiary,#8a8a8a)}
+.rk-input:focus,.rk-textarea:focus{border-color:var(--rk-accent-line);box-shadow:0 0 0 2px var(--rk-accent-soft);outline:none}
+.rk-textarea{resize:vertical;min-height:54px;max-height:160px}
+
+.rk-ui-page{width:100%;max-width:720px;margin:0 auto;padding:14px 14px 28px;min-width:0}
+.rk-status{padding:6px 0 2px;color:var(--dsw-alias-label-secondary,#555);font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.rk-note{padding:12px 2px;color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:12.5px;line-height:1.7}
+.rk-error{padding:8px 10px;margin:6px 0;border-radius:8px;background:var(--dsw-alias-interactive-bg-hover-danger,rgba(236,19,19,.06));color:var(--dsw-alias-state-error-primary,#d33);font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.rk-warning{padding:6px 0;color:var(--dsw-alias-state-warn-label,#c7771e);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.rk-messages{flex:0 0 auto;padding:0 10px}
+.rk-empty{padding:22px 4px;color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:13px;line-height:1.7}
+.rk-section-head{display:flex;align-items:baseline;gap:8px;padding:12px 2px 4px}
+.rk-section-title{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary,#555)}
+.rk-section-meta{color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:11.5px;font-variant-numeric:tabular-nums}
+
+.rk-search-row{display:flex;align-items:center;gap:6px;padding:2px 0 10px;min-width:0}
+.rk-search-wrap{position:relative;flex:1 1 auto;min-width:0}
+.rk-search-icon{position:absolute;left:8px;top:50%;transform:translateY(-50%);display:flex;color:var(--dsw-alias-label-tertiary,#8a8a8a);pointer-events:none}
+.rk-search-input{padding-left:28px}
+
+.rk-book-list{margin-top:2px;border-top:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06))}
+.rk-book-row{display:flex;align-items:flex-start;gap:4px;padding:10px 0;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06))}
+.rk-book-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;align-items:stretch;text-align:left;padding:2px 5px;border-radius:7px}
+.rk-book-main:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}
+.rk-book-line{display:flex;align-items:baseline;gap:8px;min-width:0}
+.rk-book-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--rk-serif);font-size:15px;font-weight:600;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-book-meta{flex:0 0 auto;color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:11.5px;white-space:nowrap}
+.rk-book-progress{display:block;height:2px;border-radius:2px;background:var(--dsw-alias-border-l1,rgba(0,0,0,.06));overflow:hidden}
+.rk-progress-fill{display:block;height:100%;border-radius:2px;background:var(--rk-accent)}
+
+.rk-row{display:flex;align-items:flex-start;gap:9px;width:100%;padding:8px 6px;border:0;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:none;text-align:left}
+.rk-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}
+.rk-row-current{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}
+.rk-row-no{flex:0 0 auto;min-width:22px;padding-top:2px;font-size:11px;color:var(--dsw-alias-label-tertiary,#8a8a8a);font-variant-numeric:tabular-nums;text-align:right}
+.rk-row-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.rk-row-title{font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary,#1a1a1a);overflow-wrap:anywhere}
+.rk-row-sub{font-size:11.5px;line-height:1.55;color:var(--dsw-alias-label-tertiary,#8a8a8a);overflow-wrap:anywhere}
+.rk-row-flags{flex:0 0 auto;display:flex;align-items:center;gap:4px;color:var(--dsw-alias-label-tertiary,#8a8a8a);padding-top:2px}
+.rk-chapter-mark{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:16px;height:16px;margin-top:2px;color:var(--dsw-alias-label-tertiary,#8a8a8a)}
+.rk-chapter-mark-read{color:var(--rk-accent)}
+.rk-chapter-sub{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.rk-bookmarks{border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));padding-bottom:4px;margin-bottom:4px}
+.rk-result{display:block;width:100%;padding:8px 6px;border:0;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:none;text-align:left}
+.rk-result:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}
+.rk-result-head{display:flex;align-items:baseline;gap:8px;min-width:0}
+.rk-result-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-result-context{margin-top:2px;color:var(--dsw-alias-label-secondary,#555);font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.rk-result mark{background:var(--dsw-alias-state-warn-bg,rgba(255,208,0,.35));color:inherit;border-radius:2px;padding:0 1px}
+
+.rk-reader{position:relative}
+.rk-rail{display:flex;align-items:stretch;gap:1px;padding:0 8px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-base,#fff);flex:0 0 auto;min-width:0}
+.rk-rail::-webkit-scrollbar{display:none}
+.rk-mode{flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;padding:7px 8px 5px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary,#555);font-family:var(--rk-sans);font-size:12px;line-height:1.3;white-space:nowrap;cursor:pointer}
+.rk-mode:hover:not(:disabled){color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-mode[aria-pressed="true"]{color:var(--rk-accent);border-bottom-color:var(--rk-accent);font-weight:600}
+.rk-mode:disabled{opacity:.4}
+
+.rk-page{width:100%;max-width:800px;margin:0 auto;padding:30px 18px 44px;padding:clamp(24px,4.2cqw,46px) clamp(16px,4.4cqw,46px) 44px;min-width:0}
+.rk-opener{padding:0 0 14px;margin:0 0 20px;border-bottom:1px solid var(--rk-rule-soft)}
+.rk-opener-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-bottom:8px;font-family:var(--rk-sans);font-size:11.5px;line-height:1.6;color:var(--rk-paper-ink-3);letter-spacing:.02em}
+.rk-chapter-no{color:var(--rk-accent);font-weight:600;letter-spacing:.08em}
+.rk-opener-title{margin:0;font-family:var(--rk-serif);font-size:27px;font-size:clamp(23px,3.4cqw + 10px,32px);line-height:1.35;font-weight:700;letter-spacing:.03em;color:var(--rk-paper-ink);overflow-wrap:break-word;text-wrap:balance}
+.rk-prose{font-family:var(--rk-serif);font-size:18px;line-height:1.95;letter-spacing:.012em;color:var(--rk-paper-ink);min-width:0;overflow-wrap:break-word}
+.rk-prose p{margin:0 0 1.05em;text-align:justify;text-justify:inter-ideograph;overflow-wrap:break-word}
+.rk-prose p:last-child{margin-bottom:0}
+.rk-prose mark,[data-readkit-hit]{background:var(--rk-hit-bg);color:inherit;border-radius:2px;padding:0 1px}
+.rk-zh-only{min-width:0}
+.rk-zh-title{margin:0 0 .6em;font-size:1.18em;line-height:1.4;font-weight:700;letter-spacing:.03em;text-align:left;font-family:var(--rk-serif);color:var(--rk-paper-ink)}
+.rk-parallel{display:flex;flex-direction:column;min-width:0}
+.rk-pair{display:grid;grid-template-columns:minmax(0,1fr);gap:.5em;padding:1.2em 0;border-bottom:1px solid var(--rk-rule-soft);min-width:0}
+.rk-pair:first-child{padding-top:0}
+.rk-pair:last-child{border-bottom:0;padding-bottom:0}
+.rk-pair-col{min-width:0;white-space:pre-wrap;overflow-wrap:break-word}
+.rk-pair-zh{color:var(--rk-paper-ink-2)}
+
+.rk-study{min-width:0}
+.rk-study-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-bottom:10px}
+.rk-study-title{font-family:var(--rk-sans);font-size:12px;font-weight:600;color:var(--rk-paper-ink-2);letter-spacing:.04em}
+.rk-study-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding-bottom:12px;margin-bottom:14px;border-bottom:1px solid var(--rk-rule-soft);font-family:var(--rk-sans);font-size:12px;color:var(--rk-paper-ink-2)}
+.rk-field{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.rk-field-label{font-size:11.5px;color:var(--rk-paper-ink-3)}
+.rk-select,.rk-num{border:1px solid var(--rk-rule-soft);border-radius:6px;background:transparent;color:var(--rk-paper-ink);font-family:var(--rk-sans);font-size:12px;line-height:1.4;padding:2px 5px;min-width:0}
+.rk-num{width:56px}
+.rk-range{width:84px;margin:0;accent-color:var(--rk-accent);vertical-align:middle}
+.rk-select:disabled,.rk-num:disabled,.rk-range:disabled{opacity:.5}
+.rk-study-hint{font-family:var(--rk-sans);font-size:11.5px;line-height:1.65;color:var(--rk-paper-ink-3);margin:0 0 10px}
+.rk-study-meta{font-family:var(--rk-sans);font-size:11.5px;line-height:1.6;color:var(--rk-paper-ink-3);margin:0 0 12px;overflow-wrap:anywhere}
+.rk-study-meta strong{color:var(--rk-paper-ink-2);font-weight:600}
+.rk-study-body{min-width:0}
+.rk-mark{display:inline;margin:0;padding:0 1px;border:0;border-bottom:1px dashed var(--rk-accent-line);border-radius:2px;background:var(--rk-mark-bg);color:var(--rk-paper-ink);font:inherit;line-height:inherit;letter-spacing:inherit;text-align:left;cursor:pointer;box-decoration-break:clone;-webkit-box-decoration-break:clone;overflow-wrap:break-word}
+.rk-mark:hover{background:var(--rk-accent-soft);color:var(--rk-paper-ink)}
+
+.rk-paper-note{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0 0 14px;padding:8px 0;border-top:1px solid var(--rk-rule-soft);border-bottom:1px solid var(--rk-rule-soft);font-family:var(--rk-sans);font-size:12px;line-height:1.6;color:var(--rk-paper-ink-2);overflow-wrap:anywhere}
+.rk-paper-note-warn{color:var(--rk-accent)}
+.rk-cta{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:10px 0;margin:0 0 16px;border-top:1px solid var(--rk-rule-soft);border-bottom:1px solid var(--rk-rule-soft)}
+.rk-cta-text{flex:1 1 180px;min-width:0;font-family:var(--rk-sans);font-size:12px;line-height:1.65;color:var(--rk-paper-ink-2);overflow-wrap:anywhere}
+
+.rk-endnav{display:flex;flex-direction:column;align-items:center;gap:10px;margin-top:30px;padding:20px 0 4px;border-top:1px solid var(--rk-rule-soft);font-family:var(--rk-sans)}
+.rk-end-label{font-size:11.5px;letter-spacing:.18em;color:var(--rk-paper-ink-3);padding-left:.18em}
+.rk-end-buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
+.rk-end-pos{font-size:11.5px;color:var(--rk-paper-ink-3);font-variant-numeric:tabular-nums}
+.rk-reader-empty{padding:36px 2px;text-align:center;font-family:var(--rk-sans);font-size:12.5px;color:var(--rk-paper-ink-3)}
+
+.rk-job{flex:0 0 auto;padding:7px 10px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-base,#fff);font-size:12px}
+.rk-job-head{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.rk-job-title{font-weight:600;color:var(--dsw-alias-label-secondary,#555)}
+.rk-job-status{flex:1 1 auto;min-width:0;color:var(--dsw-alias-label-secondary,#555);overflow-wrap:anywhere}
+.rk-job-actions{display:flex;align-items:center;gap:2px;flex:0 0 auto}
+.rk-job-bar{height:2px;margin-top:6px;border-radius:2px;background:var(--dsw-alias-border-l1,rgba(0,0,0,.06));overflow:hidden}
+.rk-job-fill{height:100%;border-radius:2px;background:var(--rk-accent);transition:width .2s ease}
+.rk-job-error{margin-top:5px;color:var(--dsw-alias-state-error-primary,#d33);line-height:1.55;overflow-wrap:anywhere}
+
+.rk-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-base,#fff);flex:0 0 auto}
+.rk-actions .rk-btn{font-size:12px;padding:5px 9px}
+.rk-actions-spacer{flex:1 1 auto}
+.rk-root[data-readkit-immersive-state="on"] .rk-nonimmersive{display:none !important}
+.rk-root[data-readkit-immersive-state="on"] .rk-page{padding-top:38px}
+
+.rk-lookup{position:absolute;right:10px;bottom:52px;z-index:20;width:min(340px,calc(100% - 20px));max-height:60%;overflow-y:auto;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);box-shadow:0 8px 24px rgba(0,0,0,.16);font-size:12.5px;line-height:1.55;overflow-wrap:anywhere;scrollbar-width:thin}
+.rk-root[data-readkit-immersive-state="on"] .rk-lookup{bottom:10px}
+.rk-lookup-head{display:flex;align-items:flex-start;gap:8px}
+.rk-lookup-word{flex:1 1 auto;min-width:0;font-family:var(--rk-serif);font-size:17px;font-weight:700;line-height:1.3;overflow-wrap:anywhere}
+.rk-lookup-close{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;color:var(--dsw-alias-label-tertiary,#8a8a8a)}
+.rk-lookup-close:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}
+.rk-lookup-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;margin-top:2px;color:var(--dsw-alias-label-secondary,#555);font-size:12px}
+.rk-lookup-label{margin-top:8px;color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:11px;letter-spacing:.04em}
+.rk-lookup-meaning{margin-top:4px;font-weight:500;font-size:13px}
+.rk-lookup-example{margin-top:2px;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-lookup-example-zh{margin-top:1px;color:var(--dsw-alias-label-secondary,#555)}
+.rk-lookup-mnemonic{margin-top:4px;color:var(--dsw-alias-label-secondary,#555)}
+.rk-lookup-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px}
+.rk-lookup-loading{margin-top:6px;color:var(--dsw-alias-label-tertiary,#8a8a8a)}
+
+.rk-ask-overlay{position:absolute;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center;background:rgba(15,15,15,.34);min-width:0}
+body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
+.rk-ask-sheet{display:flex;flex-direction:column;width:min(100%,720px);max-height:86%;min-height:0;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-bottom:0;border-radius:14px 14px 0 0;box-shadow:0 -12px 32px rgba(0,0,0,.20);animation:rk-sheet-in .18s cubic-bezier(.2,.7,.2,1);overflow:hidden}
+@keyframes rk-sheet-in{from{transform:translateY(16px);opacity:.6}to{transform:none;opacity:1}}
+.rk-ask-head{display:flex;align-items:flex-start;gap:8px;padding:10px 12px 8px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));flex:0 0 auto}
+.rk-ask-heading{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.rk-ask-title{font-size:13px;font-weight:600}
+.rk-ask-scope{font-size:11px;color:var(--dsw-alias-label-tertiary,#8a8a8a)}
+.rk-ask-messages{flex:1 1 auto;min-height:80px;overflow-y:auto;padding:8px 12px 4px;display:flex;flex-direction:column;gap:6px;overscroll-behavior:contain;scrollbar-width:thin}
+.rk-ask-empty{padding:14px 2px;color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:12px}
+.rk-ask-msg{max-width:94%;padding:6px 9px;border-radius:10px;font-size:12.5px;line-height:1.65}
+.rk-ask-msg-user{align-self:flex-end;background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-ask-msg-assistant{align-self:flex-start;background:transparent;color:var(--dsw-alias-label-primary,#1a1a1a);padding-left:2px}
+.rk-ask-role{font-size:10.5px;letter-spacing:.04em;color:var(--dsw-alias-label-tertiary,#8a8a8a);margin-bottom:1px}
+      .rk-ask-text{white-space:pre-wrap;overflow-wrap:anywhere}
+      .rk-ask-md{white-space:normal}
+      .rk-ask-md p{margin:0 0 7px;white-space:pre-wrap}
+      .rk-ask-md>:last-child{margin-bottom:0}
+      .rk-ask-md>:first-child{margin-top:0}
+      .rk-ask-md h2,.rk-ask-md h3,.rk-ask-md h4{margin:11px 0 4px;font-size:13px;line-height:1.45;font-weight:650;letter-spacing:.01em}
+      .rk-ask-md h2{font-size:14px}
+      .rk-ask-md ul,.rk-ask-md ol{margin:3px 0 8px;padding-left:20px}
+      .rk-ask-md li{margin:2px 0;white-space:pre-wrap}
+      .rk-ask-md strong{font-weight:650}
+      .rk-ask-md code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;padding:1px 3px;border-radius:3px;background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}
+      .rk-ask-md .rk-ask-code{margin:6px 0 8px;padding:8px 10px;border-radius:6px;background:var(--dsw-alias-bg-base,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));overflow-x:auto;white-space:pre}
+      .rk-ask-md .rk-ask-code code{background:transparent;padding:0;font-size:11.5px;line-height:1.55}
+      .rk-ask-md blockquote{margin:4px 0 8px;padding:2px 0 2px 9px;border-left:2px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));color:var(--dsw-alias-label-secondary,#555)}
+      .rk-ask-md hr{margin:9px 0;border:0;border-top:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06))}
+.rk-ask-note{padding:4px 12px 0;font-size:11.5px;color:var(--dsw-alias-label-tertiary,#8a8a8a);flex:0 0 auto}
+.rk-ask-error{margin:6px 12px 0;padding:7px 9px;border-radius:8px;background:var(--dsw-alias-interactive-bg-hover-danger,rgba(236,19,19,.06));color:var(--dsw-alias-state-error-primary,#d33);font-size:12px;line-height:1.55;overflow-wrap:anywhere;flex:0 0 auto}
+.rk-ask-compose{flex:0 0 auto;display:flex;flex-direction:column;gap:6px;padding:8px 12px 10px;border-top:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06))}
+.rk-ask-buttons{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px}
+
+.rk-word-item{display:flex;flex-direction:column;gap:4px;padding:10px 2px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06))}
+.rk-word-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;min-width:0;overflow-wrap:anywhere}
+.rk-word-en{font-family:var(--rk-serif);font-size:16px;font-weight:700;overflow-wrap:anywhere}
+.rk-word-zh{color:var(--dsw-alias-label-secondary,#555);overflow-wrap:anywhere}
+.rk-word-example{color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+
+.rk-review-wrap{width:100%;max-width:600px;margin:0 auto}
+.rk-review-meta{padding:2px 0 8px;color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:12px;font-variant-numeric:tabular-nums}
+.rk-review-front{padding:12px 0 6px;font-family:var(--rk-serif);font-size:19px;line-height:1.85;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-review-back{display:flex;flex-direction:column;gap:4px;margin:10px 0;padding:12px 0;border-top:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));overflow-wrap:anywhere}
+.rk-review-word{font-family:var(--rk-serif);font-size:19px;font-weight:700}
+.rk-review-zh{color:var(--dsw-alias-label-secondary,#555)}
+.rk-review-example{color:var(--dsw-alias-label-secondary,#555);font-size:13px;line-height:1.6}
+.rk-review-mnemonic{color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:12px;line-height:1.6}
+.rk-review-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:4px 0 10px}
+.rk-grade-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:6px}
+.rk-grade-btn{flex:0 1 auto;display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:4px;padding:3px 9px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-radius:12px;background:transparent;color:inherit;font-size:12px;cursor:pointer}
+.rk-grade-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06))}
+.rk-grade-preview{color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:11px}
+.rk-review-done{padding:16px 0;color:var(--dsw-alias-label-secondary,#555);line-height:1.7}
+.rk-review-done-sub{margin-top:4px;color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:12px}
+
+.rk-frame{flex:1 1 auto;display:block;width:100%;min-height:0;border:0;background:#fbf6ea}
+
+@container rk (max-width:520px){
+  .rk-page{padding:22px 17px 36px}
+  .rk-prose{font-size:17px;line-height:1.9}
+  .rk-opener-title{font-size:24px}
+  .rk-ui-page{padding:12px 12px 24px}
+  .rk-actions{padding:6px 8px}
+  .rk-immersive-label{display:none}
+  .rk-rail{padding:0 6px}
+  .rk-mode{padding:7px 7px 5px;font-size:11.5px}
+  .rk-bar{padding:5px 6px;gap:4px}
+  .rk-ask-sheet{max-height:90%}
+  .rk-lookup{right:8px;bottom:48px;width:calc(100% - 16px);max-height:64%}
+}
+@container rk (max-width:380px){
+  .rk-back .rk-btn-label{display:none}
+  .rk-page{padding:20px 15px 32px}
+  .rk-prose{font-size:16.5px;line-height:1.88}
+  .rk-btn{padding:4px 6px}
+  .rk-actions .rk-btn{padding:5px 7px}
+  .rk-bar-meta{font-size:11px}
+}
+@container rk (min-width:760px){
+  .rk-pair{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1.9em}
+}
+@container rk (min-width:960px){
+  .rk-prose{font-size:19px;line-height:1.98}
+  .rk-opener-title{font-size:32px}
+  .rk-page{padding-top:50px}
+}
+@media (prefers-reduced-motion: reduce){
+  .rk-root *{animation-duration:.001ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important;scroll-behavior:auto !important}
+}
+`
+
+    // ------------------------------------------------------------ 小组件
+    function BackButton({ label, title, onClick, ...rest }) {
       return h('button', {
         type: 'button',
-        ...(chapterNo === undefined ? {} : { 'data-chapter': chapterNo }),
-        ...(current ? { 'aria-current': 'true' } : {}),
+        className: 'rk-btn rk-back',
         onClick,
-        onMouseEnter: () => setHover(true),
-        onMouseLeave: () => setHover(false),
-        style: {
-          ...styles.row,
-          ...(hover ? { background: 'var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.05))' } : {}),
-          ...extraStyle,
+        title: title || label,
+        'aria-label': title || label,
+        ...rest,
+      },
+        h(Icon, { name: 'chevronLeft' }),
+        h('span', { className: 'rk-btn-label' }, label))
+    }
+
+    function JobStrip({ t, type, job, onCancel, onDismiss, onRetry }) {
+      if (!job) return null
+      const running = job.status === 'running' || job.status === 'starting'
+      const failed = job.status === 'error'
+      const done = job.status === 'done'
+      const cancelled = job.status === 'cancelled'
+      const stage = job.stage || (done ? 'done' : failed ? 'error' : cancelled ? 'cancelled' : 'queued')
+      let statusText = ''
+      if (done) statusText = t(type === 'translate' ? 'job.translateDone' : 'job.illustrateDone')
+      else if (failed) statusText = t('job.failed')
+      else if (cancelled) statusText = t('job.cancelled')
+      else {
+        const stageKey = `job.stage.${stage}`
+        const stageLabel = t(stageKey)
+        const total = Number(job.total) || 0
+        const doneCount = Number(job.done) || 0
+        statusText = (stageLabel === stageKey ? t('job.stage.queued') : stageLabel)
+          + (total > 0 ? ` · ${doneCount}/${total}` : '')
+      }
+      const total = Number(job.total) || 0
+      const doneCount = Number(job.done) || 0
+      const percent = total > 0 ? Math.max(0, Math.min(100, Math.round((doneCount / total) * 100))) : 0
+      const titleKey = type === 'translate' ? 'job.translateTitle' : 'job.illustrateTitle'
+      const errorText = job.error ? String(job.error) : (failed ? t('job.failed') : '')
+      return h('div', {
+        className: `rk-job${done ? ' rk-job-done' : ''}${failed ? ' rk-job-failed' : ''}`,
+        'data-readkit-job': type,
+        'aria-busy': running ? 'true' : undefined,
+      },
+        h('div', { className: 'rk-job-head' },
+          h('span', { className: 'rk-job-title' }, t(titleKey)),
+          h('span', { className: 'rk-job-status', 'data-readkit-job-status': '', role: 'status' }, statusText),
+          h('span', { className: 'rk-job-actions' },
+            failed
+              ? h('button', {
+                  type: 'button',
+                  className: 'rk-btn rk-btn-accent',
+                  'data-readkit-job-retry': '',
+                  onClick: () => onRetry && onRetry(type),
+                }, t('job.retry'))
+              : null,
+            h('button', {
+              type: 'button',
+              className: 'rk-btn rk-btn-outline',
+              'data-readkit-job-cancel': '',
+              disabled: !running || !job.jobId,
+              title: t('job.cancel'),
+              onClick: () => onCancel && onCancel(type),
+            }, t('job.cancel')),
+            h('button', {
+              type: 'button',
+              className: 'rk-btn',
+              'data-readkit-job-dismiss': '',
+              disabled: running,
+              title: t('job.dismiss'),
+              onClick: () => onDismiss && onDismiss(type),
+            }, t('job.dismiss')),
+          ),
+        ),
+        h('div', {
+          className: 'rk-job-bar',
+          'data-readkit-job-progress': '',
+          role: 'progressbar',
+          'aria-valuemin': 0,
+          'aria-valuemax': total,
+          'aria-valuenow': Math.min(doneCount, total > 0 ? total : doneCount),
+        }, h('div', { className: 'rk-job-fill', style: { width: `${percent}%` } })),
+        errorText ? h('div', { className: 'rk-job-error', 'data-readkit-job-error': '', role: 'alert' }, errorText) : null,
+      )
+    }
+
+    /** 聊天回答是 Markdown；这里用纯元素渲染常用子集，避免显示 ** / ## 原样符号，也不使用 innerHTML。 */
+    function askInline(text, keyPrefix) {
+      const value = String(text ?? '')
+      if (!value) return null
+      const parts = []
+      const pattern = /\*\*([^*]+)\*\*|`([^`]+)`/g
+      let last = 0
+      let match
+      while ((match = pattern.exec(value)) !== null) {
+        if (match.index > last) parts.push(value.slice(last, match.index))
+        const key = `${keyPrefix}-${parts.length}`
+        if (match[1] !== undefined) parts.push(h('strong', { key }, match[1]))
+        else parts.push(h('code', { key }, match[2]))
+        last = pattern.lastIndex
+      }
+      if (last < value.length) parts.push(value.slice(last))
+      return parts
+    }
+
+    function renderAskMarkdown(text) {
+      const source = String(text ?? '').replace(/\r\n?/g, '\n')
+      const blocks = []
+      let paragraphs = []
+      let list = null
+      let code = null
+      const pushParagraph = () => {
+        if (paragraphs.length === 0) return
+        const body = paragraphs.join('\n')
+        blocks.push(h('p', { key: `p-${blocks.length}` }, askInline(body, `p-${blocks.length}`)))
+        paragraphs = []
+      }
+      const flushList = () => {
+        if (!list) return
+        const Tag = list.ordered ? 'ol' : 'ul'
+        const items = list.items.map((item, index) => h('li', {
+          key: `li-${index}`,
+        }, askInline(item, `li-${blocks.length}-${index}`)))
+        blocks.push(h(Tag, { key: `l-${blocks.length}` }, items))
+        list = null
+      }
+      const lines = source.split('\n')
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index]
+        const fence = /^\s*```/.test(line)
+        if (code) {
+          if (fence) {
+            blocks.push(h('pre', {
+              key: `code-${blocks.length}`,
+              className: 'rk-ask-code',
+            }, h('code', null, code.join('\n'))))
+            code = null
+          } else {
+            code.push(line)
+          }
+          continue
+        }
+        if (fence) {
+          pushParagraph()
+          flushList()
+          code = []
+          continue
+        }
+        if (!line.trim()) {
+          pushParagraph()
+          flushList()
+          continue
+        }
+        const heading = /^(#{1,6})\s+(.*)$/.exec(line)
+        if (heading) {
+          pushParagraph()
+          flushList()
+          const level = Math.min(4, Math.max(2, heading[1].length + 1))
+          blocks.push(h(`h${level}`, {
+            key: `h-${blocks.length}`,
+            className: `rk-ask-md-h rk-ask-md-h${level}`,
+          }, askInline(heading[2], `h-${blocks.length}`)))
+          continue
+        }
+        const bullet = /^\s*([-*+])\s+(.*)$/.exec(line)
+        const ordered = /^\s*(\d+)[.)]\s+(.*)$/.exec(line)
+        if (bullet || ordered) {
+          pushParagraph()
+          const isOrdered = Boolean(ordered)
+          if (!list || list.ordered !== isOrdered) {
+            flushList()
+            list = { ordered: isOrdered, items: [] }
+          }
+          list.items.push((bullet || ordered)[2])
+          continue
+        }
+        const quote = /^\s*>\s?(.*)$/.exec(line)
+        if (quote) {
+          pushParagraph()
+          flushList()
+          blocks.push(h('blockquote', { key: `q-${blocks.length}` }, askInline(quote[1], `q-${blocks.length}`)))
+          continue
+        }
+        if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+          pushParagraph()
+          flushList()
+          blocks.push(h('hr', { key: `hr-${blocks.length}` }))
+          continue
+        }
+        if (list) flushList()
+        paragraphs.push(line)
+      }
+      if (code) {
+        blocks.push(h('pre', {
+          key: `code-${blocks.length}`,
+          className: 'rk-ask-code',
+        }, h('code', null, code.join('\n'))))
+      }
+      pushParagraph()
+      flushList()
+      return blocks
+    }
+
+    function AskSheet({
+      t, messages, input, streaming, status, error, selectionHint,
+      inputRef, listRef, onInput, onSend, onStop, onRetry, onClear, onClose,
+    }) {
+      const hasConversation = Array.isArray(messages) && messages.length > 0
+      // 把 Tab 焦点留在弹窗内：输入框、清空、停止、发送与关闭按钮之间循环。
+      const trapTab = (event) => {
+        if (event.key !== 'Tab') return
+        const root = event.currentTarget
+        if (!root || typeof root.querySelectorAll !== 'function') return
+        const nodes = Array.from(root.querySelectorAll(
+          'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+          .filter(node => !node.disabled && node.getAttribute('aria-hidden') !== 'true'
+            && (node.getClientRects ? node.getClientRects().length > 0 : true))
+        if (nodes.length === 0) return
+        const first = nodes[0]
+        const last = nodes[nodes.length - 1]
+        const active = typeof document !== 'undefined' ? document.activeElement : null
+        if (event.shiftKey) {
+          if (active === first || !root.contains(active)) {
+            event.preventDefault()
+            last.focus()
+          }
+        } else if (active === last || !root.contains(active)) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
+      return h('div', {
+        className: 'rk-ask-overlay',
+        'data-readkit-ask-popup': '',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': t('ask.title'),
+        onClick: (event) => {
+          if (event.target === event.currentTarget) onClose()
         },
-      }, children)
+      },
+        h('div', { className: 'rk-ask-sheet', onKeyDown: trapTab },
+          h('div', { className: 'rk-ask-head' },
+            h('div', { className: 'rk-ask-heading' },
+              h('strong', { className: 'rk-ask-title' }, t('ask.title')),
+              selectionHint ? h('span', { className: 'rk-ask-scope' }, t('ask.selectionHint')) : null),
+            h('button', {
+              type: 'button',
+              className: 'rk-btn rk-iconbtn',
+              'data-readkit-ask-close': '',
+              title: t('ask.close'),
+              'aria-label': t('ask.close'),
+              onClick: onClose,
+            }, h(Icon, { name: 'close' })),
+          ),
+          h('div', { className: 'rk-ask-messages', 'data-readkit-ask-messages': '', ref: listRef },
+            hasConversation
+              ? null
+              : h('div', { className: 'rk-ask-empty' }, t('ask.empty')),
+            (Array.isArray(messages) ? messages : []).map((message, index) => {
+              const role = message && message.role === 'assistant' ? 'assistant' : 'user'
+              const text = String(message && message.content != null ? message.content : '')
+              return h('div', {
+                key: index,
+                className: `rk-ask-msg rk-ask-msg-${role}`,
+                'data-readkit-ask-message': '',
+                'data-readkit-ask-role': role,
+              },
+                h('div', { className: 'rk-ask-role' }, role === 'assistant' ? t('ask.roleAssistant') : t('ask.roleUser')),
+                h('div', { className: role === 'assistant' ? 'rk-ask-text rk-ask-md' : 'rk-ask-text' },
+                  role === 'assistant'
+                    ? (text
+                      ? renderAskMarkdown(text)
+                      : (streaming ? t('ask.thinking') : ''))
+                    : text),
+              )
+            }),
+          ),
+          status === 'stopped' && !streaming
+            ? h('div', { className: 'rk-ask-note', 'data-readkit-ask-status': '' }, t('ask.stopped'))
+            : null,
+          error
+            ? h('div', { className: 'rk-ask-error', 'data-readkit-ask-error': '', role: 'alert' }, error)
+            : null,
+          h('div', { className: 'rk-ask-compose' },
+            h('textarea', {
+              className: 'rk-textarea rk-ask-input',
+              'data-readkit-ask-input': '',
+              ref: inputRef,
+              rows: 2,
+              value: input,
+              placeholder: t('ask.placeholder'),
+              'aria-label': t('ask.placeholder'),
+              onChange: (event) => onInput(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key !== 'Enter' || event.shiftKey) return
+                if (event.nativeEvent && event.nativeEvent.isComposing) return
+                event.preventDefault()
+                onSend()
+              },
+            }),
+            h('div', { className: 'rk-ask-buttons' },
+              h('button', {
+                type: 'button',
+                className: 'rk-btn',
+                'data-readkit-ask-clear': '',
+                onClick: onClear,
+              }, t('ask.clear')),
+              h('button', {
+                type: 'button',
+                className: 'rk-btn rk-btn-outline',
+                'data-readkit-ask-stop': '',
+                disabled: !streaming,
+                title: t('ask.stop'),
+                onClick: onStop,
+              }, t('ask.stop')),
+              (error || status === 'stopped') && !streaming
+                ? h('button', {
+                    type: 'button',
+                    className: 'rk-btn rk-btn-outline',
+                    'data-readkit-ask-retry': '',
+                    onClick: onRetry,
+                  }, t('ask.retry'))
+                : null,
+              h('button', {
+                type: 'button',
+                className: 'rk-btn rk-btn-primary',
+                'data-readkit-ask-send': '',
+                disabled: streaming || !String(input || '').trim(),
+                onClick: onSend,
+              }, t('ask.send')),
+            ),
+          ),
+        ),
+      )
     }
 
     /** 生词本视图：只在打开时读取 /readkit/api/learning?action=vocab。 */
-    function WordbookView({ t }) {
+    function WordbookView({ t, onBack }) {
       const [items, setItems] = useState(null)
       const [stats, setStats] = useState(null)
       const [error, setError] = useState('')
@@ -1085,85 +1544,98 @@ window.__ModuleLoader__.load({
           })
         : ''
 
-      return h('div', { 'data-readkit-wordbook': '', style: styles.learningView },
-        h('div', { style: styles.learningHeader },
-          h('strong', null, t('wordbook.title')),
-          statsText ? h('span', { style: styles.meta }, statsText) : null,
+      return h('div', { className: 'rk-view', 'data-readkit-wordbook': '' },
+        h('div', { className: 'rk-bar' },
+          h(BackButton, {
+            label: t('learning.close'),
+            title: t('learning.closeTitle'),
+            onClick: onBack,
+            'data-readkit-back': '',
+            'data-readkit-learning-close': '',
+          }),
+          h('span', { className: 'rk-bar-title' }, t('wordbook.title')),
+          statsText ? h('span', { className: 'rk-bar-meta' }, statsText) : null,
         ),
-        h('div', { style: styles.learningActions },
-          h('a', {
-            'data-readkit-export-anki': '',
-            href: learningUrl('export', { format: 'anki' }),
-            download: 'readkit-anki.txt',
-            style: styles.linkButton,
-          }, t('wordbook.exportAnki')),
-          h('a', {
-            'data-readkit-export-csv': '',
-            href: learningUrl('export', { format: 'csv' }),
-            download: 'readkit-wordbook.csv',
-            style: styles.linkButton,
-          }, t('wordbook.exportCsv')),
-        ),
-        error
-          ? h('div', { 'data-readkit-wordbook-error': '', role: 'alert', style: styles.error },
-              error,
-              h('button', {
-                type: 'button',
-                'data-readkit-wordbook-retry': '',
-                onClick: () => setReloads(value => value + 1),
-                style: { ...styles.navButton, marginLeft: 8 },
-              }, t('wordbook.retry')))
-          : null,
-        deleteError
-          ? h('div', { 'data-readkit-wordbook-error': '', role: 'alert', style: styles.error }, deleteError)
-          : null,
-        items === null && !error
-          ? h('div', { style: styles.note }, t('wordbook.loading'))
-          : null,
-        items !== null && items.length === 0 && !error
-          ? h('div', { 'data-readkit-wordbook-empty': '', style: styles.note }, t('wordbook.empty'))
-          : null,
-        items && items.length > 0
-          ? items.map(item => {
-              const itemId = String(item?.id ?? '')
-              const busy = deleting === itemId
-              return h('div', {
-                key: itemId,
-                'data-readkit-word-item': '',
-                'data-word-id': itemId,
-                style: styles.wordItem,
-              },
-                h('div', { style: styles.wordHead },
-                  h('strong', { style: styles.wordEn }, String(item?.en ?? '')),
-                  item?.phonetic ? h('span', { style: styles.meta }, String(item.phonetic)) : null,
-                  item?.pos ? h('span', { style: styles.meta }, String(item.pos)) : null,
-                ),
-                h('div', { style: styles.wordZh }, String(item?.zh ?? '')),
-                item?.example_en
-                  ? h('div', { style: styles.wordExample },
-                      String(item.example_en),
-                      item.example_zh ? ` ${String(item.example_zh)}` : '')
-                  : null,
-                item?.sentence && !item?.example_en
-                  ? h('div', { style: styles.wordExample }, String(item.sentence))
-                  : null,
-                h('div', null,
+        h('div', { className: 'rk-scroll' },
+          h('div', { className: 'rk-ui-page' },
+            h('div', { className: 'rk-review-actions' },
+              h('a', {
+                'data-readkit-export-anki': '',
+                href: learningUrl('export', { format: 'anki' }),
+                download: 'readkit-anki.txt',
+                className: 'rk-btn rk-btn-outline',
+              }, t('wordbook.exportAnki')),
+              h('a', {
+                'data-readkit-export-csv': '',
+                href: learningUrl('export', { format: 'csv' }),
+                download: 'readkit-wordbook.csv',
+                className: 'rk-btn rk-btn-outline',
+              }, t('wordbook.exportCsv')),
+            ),
+            statsText ? h('div', { className: 'rk-status' }, statsText) : null,
+            error
+              ? h('div', { 'data-readkit-wordbook-error': '', role: 'alert', className: 'rk-error' },
+                  error,
                   h('button', {
                     type: 'button',
-                    'data-readkit-word-delete': '',
-                    disabled: busy,
-                    'aria-busy': busy ? true : undefined,
-                    onClick: () => removeWord(item),
-                    style: { ...styles.navButton, ...(busy ? styles.navButtonOff : {}) },
-                  }, busy ? t('wordbook.deleting') : t('wordbook.delete'))),
-              )
-            })
-          : null,
+                    'data-readkit-wordbook-retry': '',
+                    onClick: () => setReloads(value => value + 1),
+                    className: 'rk-btn rk-btn-outline',
+                    style: { marginLeft: 8 },
+                  }, t('wordbook.retry')))
+              : null,
+            deleteError
+              ? h('div', { 'data-readkit-wordbook-error': '', role: 'alert', className: 'rk-error' }, deleteError)
+              : null,
+            items === null && !error
+              ? h('div', { className: 'rk-note' }, t('wordbook.loading'))
+              : null,
+            items !== null && items.length === 0 && !error
+              ? h('div', { 'data-readkit-wordbook-empty': '', className: 'rk-empty' }, t('wordbook.empty'))
+              : null,
+            items && items.length > 0
+              ? items.map(item => {
+                  const itemId = String(item?.id ?? '')
+                  const busy = deleting === itemId
+                  return h('div', {
+                    key: itemId,
+                    'data-readkit-word-item': '',
+                    'data-word-id': itemId,
+                    className: 'rk-word-item',
+                  },
+                    h('div', { className: 'rk-word-head' },
+                      h('strong', { className: 'rk-word-en' }, String(item?.en ?? '')),
+                      item?.phonetic ? h('span', { className: 'rk-bar-meta' }, String(item.phonetic)) : null,
+                      item?.pos ? h('span', { className: 'rk-bar-meta' }, String(item.pos)) : null,
+                    ),
+                    h('div', { className: 'rk-word-zh' }, String(item?.zh ?? '')),
+                    item?.example_en
+                      ? h('div', { className: 'rk-word-example' },
+                          String(item.example_en),
+                          item.example_zh ? ` ${String(item.example_zh)}` : '')
+                      : null,
+                    item?.sentence && !item?.example_en
+                      ? h('div', { className: 'rk-word-example' }, String(item.sentence))
+                      : null,
+                    h('div', { className: 'rk-review-actions' },
+                      h('button', {
+                        type: 'button',
+                        'data-readkit-word-delete': '',
+                        disabled: busy,
+                        'aria-busy': busy ? true : undefined,
+                        onClick: () => removeWord(item),
+                        className: 'rk-btn rk-btn-outline',
+                      }, busy ? t('wordbook.deleting') : t('wordbook.delete'))),
+                  )
+                })
+              : null,
+          ),
+        ),
       )
     }
 
     /** 复习视图：只在打开时读取 /readkit/api/learning?action=review。 */
-    function ReviewView({ t }) {
+    function ReviewView({ t, onBack }) {
       const [cards, setCards] = useState(null)
       const [stats, setStats] = useState(null)
       const [index, setIndex] = useState(0)
@@ -1236,14 +1708,14 @@ window.__ModuleLoader__.load({
 
       let content = null
       if (cards === null && !error) {
-        content = h('div', { 'data-readkit-review-loading': '', style: styles.note }, t('review.loading'))
+        content = h('div', { 'data-readkit-review-loading': '', className: 'rk-note' }, t('review.loading'))
       } else if (!error) {
         if (!card) {
           const finishedRound = finished > 0
-          content = h('div', { 'data-readkit-review-done': '', style: styles.reviewDone },
+          content = h('div', { 'data-readkit-review-done': '', className: 'rk-review-done' },
             h('div', null, finishedRound ? t('review.done') : t('review.empty')),
             finishedRound
-              ? h('div', { style: styles.meta },
+              ? h('div', { className: 'rk-review-done-sub' },
                   t('review.doneSub'),
                   ' ',
                   fill(t('review.finishedCount'), { count: finished }))
@@ -1262,96 +1734,111 @@ window.__ModuleLoader__.load({
                 part.blank
                   ? h('span', {
                       key: `blank-${partIndex}`,
-                      style: { color: 'var(--dsw-alias-state-business-primary, #2f6bff)', fontWeight: 600 },
+                      style: { color: 'var(--rk-accent)', fontWeight: 600 },
                     }, part.text)
                   : h('span', { key: `text-${partIndex}` }, part.text)
               ))
             : t('review.promptNeutral')
           const displayExample = String(card.example_en || card.sentence || '')
           content = h('div', null,
-            h('div', { 'data-readkit-review-progress': '', style: styles.reviewMeta },
+            h('div', { 'data-readkit-review-progress': '', className: 'rk-review-meta' },
               fill(t('review.progress'), { index: index + 1, total })),
-            h('div', { 'data-readkit-review-front': '', style: styles.reviewFront }, front),
+            h('div', { 'data-readkit-review-front': '', className: 'rk-review-front' }, front),
             revealed
-              ? h('div', { 'data-readkit-review-back': '', style: styles.reviewBack },
-                  h('strong', { 'data-readkit-review-word': '', style: styles.reviewWord }, String(card.en ?? '')),
+              ? h('div', { 'data-readkit-review-back': '', className: 'rk-review-back' },
+                  h('strong', { 'data-readkit-review-word': '', className: 'rk-review-word' }, String(card.en ?? '')),
                   card.phonetic
-                    ? h('div', { 'data-readkit-review-phonetic': '', style: styles.meta }, String(card.phonetic))
+                    ? h('div', { 'data-readkit-review-phonetic': '', className: 'rk-bar-meta' }, String(card.phonetic))
                     : null,
-                  h('div', { 'data-readkit-review-zh': '', style: styles.reviewZh }, String(card.zh ?? '')),
+                  h('div', { 'data-readkit-review-zh': '', className: 'rk-review-zh' }, String(card.zh ?? '')),
                   displayExample
-                    ? h('div', { 'data-readkit-review-example': '', style: styles.reviewExample }, displayExample)
+                    ? h('div', { 'data-readkit-review-example': '', className: 'rk-review-example' }, displayExample)
                     : null,
                   card.example_zh
-                    ? h('div', { 'data-readkit-review-example-zh': '', style: styles.reviewExample }, String(card.example_zh))
+                    ? h('div', { 'data-readkit-review-example-zh': '', className: 'rk-review-example' }, String(card.example_zh))
                     : null,
                   card.mnemonic
-                    ? h('div', { 'data-readkit-review-mnemonic': '', style: styles.reviewMnemonic }, String(card.mnemonic))
+                    ? h('div', { 'data-readkit-review-mnemonic': '', className: 'rk-review-mnemonic' }, String(card.mnemonic))
                     : null,
-                  h('div', { style: styles.reviewActions },
+                  h('div', { className: 'rk-review-actions' },
                     h('button', {
                       type: 'button',
                       'data-readkit-review-speak': '',
                       onClick: () => { speakWord(card.en) },
-                      style: styles.navButton,
-                    }, t('review.speak')),
-                  ),
-                  h('div', { style: styles.gradeRow },
-                    [1, 2, 3, 4].map(value => {
-                      const preview = card.preview && typeof card.preview === 'object'
-                        ? card.preview[value] ?? card.preview[String(value)] ?? ''
-                        : ''
-                      return h('button', {
-                        key: value,
-                        type: 'button',
-                        'data-readkit-review-grade': String(value),
-                        disabled: busy,
-                        'aria-busy': busy ? true : undefined,
-                        onClick: () => grade(value),
-                        style: { ...styles.gradeButton, ...(busy ? styles.navButtonOff : {}) },
-                      },
-                        h('span', null, t(`review.grade.${value}`)),
-                        preview ? h('span', { style: styles.gradePreview }, String(preview)) : null,
-                      )
-                    }),
-                  ),
+                      className: 'rk-btn rk-btn-outline',
+                    }, h(Icon, { name: 'speak' }), t('review.speak'))),
                 )
-              : h('div', { style: styles.reviewActions },
+              : h('div', { className: 'rk-review-actions' },
                   h('button', {
                     type: 'button',
                     'data-readkit-review-show': '',
                     onClick: () => setRevealed(true),
-                    style: styles.studyGenerate,
-                  }, t('review.show')),
-                ),
+                    className: 'rk-btn rk-btn-primary',
+                  }, t('review.show'))),
+            revealed
+              ? h('div', { className: 'rk-grade-row' },
+                  [1, 2, 3, 4].map(value => {
+                    const preview = card.preview && typeof card.preview === 'object'
+                      ? card.preview[value] ?? card.preview[String(value)] ?? ''
+                      : ''
+                    return h('button', {
+                      key: value,
+                      type: 'button',
+                      'data-readkit-review-grade': String(value),
+                      disabled: busy,
+                      'aria-busy': busy ? true : undefined,
+                      onClick: () => grade(value),
+                      className: 'rk-grade-btn',
+                    },
+                      h('span', null, t(`review.grade.${value}`)),
+                      preview ? h('span', { className: 'rk-grade-preview' }, String(preview)) : null,
+                    )
+                  }),
+                )
+              : null,
             gradeError
-              ? h('div', { 'data-readkit-review-error': '', role: 'alert', style: styles.error }, gradeError)
+              ? h('div', { 'data-readkit-review-error': '', role: 'alert', className: 'rk-error' }, gradeError)
               : null,
           )
         }
       }
 
-      return h('div', { 'data-readkit-review': '', style: styles.learningView },
-        h('div', { style: styles.learningHeader },
-          h('strong', null, t('review.title')),
-          statsText ? h('span', { style: styles.meta }, statsText) : null,
+      return h('div', { className: 'rk-view', 'data-readkit-review': '' },
+        h('div', { className: 'rk-bar' },
+          h(BackButton, {
+            label: t('learning.close'),
+            title: t('learning.closeTitle'),
+            onClick: onBack,
+            'data-readkit-back': '',
+            'data-readkit-learning-close': '',
+          }),
+          h('span', { className: 'rk-bar-title' }, t('review.title')),
+          statsText ? h('span', { className: 'rk-bar-meta' }, statsText) : null,
         ),
-        error
-          ? h('div', { 'data-readkit-review-error': '', role: 'alert', style: styles.error },
-              error,
-              h('button', {
-                type: 'button',
-                'data-readkit-review-retry': '',
-                onClick: () => setReloads(value => value + 1),
-                style: { ...styles.navButton, marginLeft: 8 },
-              }, t('review.retry')))
-          : null,
-        content,
+        h('div', { className: 'rk-scroll' },
+          h('div', { className: 'rk-ui-page' },
+            h('div', { className: 'rk-review-wrap' },
+              statsText ? h('div', { className: 'rk-status' }, statsText) : null,
+              error
+                ? h('div', { 'data-readkit-review-error': '', role: 'alert', className: 'rk-error' },
+                    error,
+                    h('button', {
+                      type: 'button',
+                      'data-readkit-review-retry': '',
+                      onClick: () => setReloads(value => value + 1),
+                      className: 'rk-btn rk-btn-outline',
+                      style: { marginLeft: 8 },
+                    }, t('review.retry')))
+                : null,
+              content,
+            ),
+          ),
+        ),
       )
     }
 
     /** 书架：所有书 + 进度 + 添加书籍。 */
-    function Shelf({ t, workspaceId, askAI }) {
+    function ShelfView({ t, onOpenBook, onOpenWordbook, onOpenReview }) {
       const [books, setBooks] = useState(null)
       const [failed, setFailed] = useState('')
       const [reloads, setReloads] = useState(0)
@@ -1360,23 +1847,13 @@ window.__ModuleLoader__.load({
       const [added, setAdded] = useState(null)
       const [removing, setRemoving] = useState('')
       const [removeError, setRemoveError] = useState('')
-      const [openId, setOpenId] = useState(null)
-      const [library, setLibrary] = useState('')
-      const [learningView, setLearningView] = useState(null)
-      const [learningNonce, setLearningNonce] = useState(0)
       const fileInput = useRef(null)
-      const openLearning = (view) => {
-        setLearningView(view)
-        // 再次点击同一入口也会重新挂载并刷新列表。
-        setLearningNonce(value => value + 1)
-      }
 
       useEffect(() => {
         let live = true
-        report('render')
         fetch('/readkit/api/books')
           .then(response => response.json())
-          .then(data => { if (live) { setBooks(data.books ?? []); setLibrary(data.library ?? ''); setFailed('') } })
+          .then(data => { if (live) { setBooks(data.books ?? []); setFailed('') } })
           .catch(error => { if (live) setFailed(String(error)) })
         return () => { live = false }
       }, [reloads])
@@ -1410,7 +1887,6 @@ window.__ModuleLoader__.load({
           try { data = await response.json() } catch { /* 非 JSON 错误响应 */ }
           if (!response.ok || !data?.ok) throw new Error(importErrorText(t, response.status, data))
           setAdded({ ...(data.book ?? {}), name: file.name })
-          setOpenId(data.book?.id ?? null)
           setReloads(value => value + 1)
         } catch (error) {
           setImportError(String(error?.message ?? error))
@@ -1445,7 +1921,6 @@ window.__ModuleLoader__.load({
           setBooks(previous => Array.isArray(previous)
             ? previous.filter(item => item && item.id !== id)
             : previous)
-          setOpenId(current => (current === id ? null : current))
           setAdded(current => (current && current.id === id ? null : current))
         } catch (error) {
           setRemoveError(String(error?.message ?? error) || t('book.removeFailed'))
@@ -1460,128 +1935,114 @@ window.__ModuleLoader__.load({
           ? fill(t('import.success'), { title: added.title ?? added.name, chapters: added.chapters ?? 0 })
           : ''
 
-      return h('div', { style: styles.root },
-        h('div', { style: styles.bar },
-          h('strong', { style: { flex: '1 1 auto' } }, t('tab.title')),
-          h('button', {
-            type: 'button',
-            'data-readkit-wordbook-open': '',
-            onClick: () => openLearning('wordbook'),
-            style: styles.add,
-          }, t('learning.wordbook')),
-          h('button', {
-            type: 'button',
-            'data-readkit-review-open': '',
-            onClick: () => openLearning('review'),
-            style: styles.add,
-          }, t('learning.review')),
-          learningView
-            ? h('button', {
-                type: 'button',
-                'data-readkit-learning-close': '',
-                title: t('learning.closeTitle'),
-                onClick: () => setLearningView(null),
-                style: styles.navButton,
-              }, t('learning.close'))
-            : null,
-          h('button', {
-            type: 'button',
-            disabled: Boolean(importing),
-            'aria-busy': Boolean(importing),
-            title: t('import.formats'),
-            onClick: () => fileInput.current?.click(),
-            style: { ...styles.add, ...(importing ? styles.addBusy : {}) },
-          }, importing ? t('import.busy') : t('import.button')),
-          h('input', {
-            ref: fileInput,
-            type: 'file',
-            accept: ACCEPT,
-            style: { display: 'none' },
-            onChange: (event) => {
-              const file = event.target.files?.[0]
-              event.target.value = ''
-              if (file) addBook(file)
-            },
-          }),
-        ),
-        status ? h('div', { style: styles.status, role: 'status' }, status) : null,
-        added?.warnings?.length
-          ? h('div', { style: styles.warning, role: 'alert' },
-              added.warnings.map((warning, index) => h('div', { key: `${warning}-${index}` },
-                t(WARNING_KEYS[warning] ?? 'import.warnOther'))))
-          : null,
-        importError ? h('div', { style: styles.error, role: 'alert' }, `${t('import.failed')}: ${importError}`) : null,
-        removeError ? h('div', { 'data-readkit-remove-error': '', style: styles.error, role: 'alert' }, removeError) : null,
-        h('div', { style: learningView ? { ...styles.body, display: 'none' } : styles.body },
-          failed
-            ? h('div', { style: styles.error }, `${t('error')}: ${failed}`)
-            : books === null
-              ? h('div', { style: styles.note }, t('shelf.loading'))
-              : books.length === 0
-                ? h('div', { style: styles.note }, t('shelf.empty'))
-                : books.map(book => h(BookRow, {
-                    key: book.id,
-                    book,
-                    t,
-                    open: openId === book.id,
-                    revision: reloads,
-                    workspaceId,
-                    library,
-                    askAI,
-                    onToggle: () => setOpenId(openId === book.id ? null : book.id),
-                    removing: removing === book.id,
-                    onRemove: () => removeBook(book),
-                  })),
-        ),
-        learningView === 'wordbook'
-          ? h('div', { style: styles.learningBody }, h(WordbookView, { key: `wordbook-${learningNonce}`, t }))
-          : null,
-        learningView === 'review'
-          ? h('div', { style: styles.learningBody }, h(ReviewView, { key: `review-${learningNonce}`, t }))
-          : null,
-      )
-    }
-
-    /** 一本书：展开目录。 */
-    function BookRow({ book, t, open, onToggle, revision, workspaceId, library, askAI, removing, onRemove }) {
-      const percent = book.chapters ? Math.round((book.done / book.chapters) * 100) : 0
-
-      return h('div', null,
-        h('div', { style: styles.bookRow },
-          h(Row, { onClick: onToggle, extraStyle: styles.bookRowMain },
-            h('span', { style: styles.title }, `${open ? '▾' : '▸'} ${book.title}`),
-            h('span', { style: styles.meta }, `${book.done}/${book.chapters} ${t('book.chapters')}`),
+      return h('div', { className: 'rk-view', 'data-readkit-shelf': '' },
+        h('div', { className: 'rk-bar rk-bar-wrap' },
+          h('div', { className: 'rk-bar-context' },
+            h('span', { className: 'rk-shelf-title' }, t('tab.title'))),
+          h('div', { className: 'rk-bar-actions' },
+            h('button', {
+              type: 'button',
+              className: 'rk-btn',
+              'data-readkit-wordbook-open': '',
+              onClick: onOpenWordbook,
+            }, h(Icon, { name: 'wordbook' }), t('learning.wordbook')),
+            h('button', {
+              type: 'button',
+              className: 'rk-btn',
+              'data-readkit-review-open': '',
+              onClick: onOpenReview,
+            }, h(Icon, { name: 'cards' }), t('learning.review')),
+            h('button', {
+              type: 'button',
+              className: 'rk-btn rk-btn-accent rk-btn-outline',
+              disabled: Boolean(importing),
+              'aria-busy': Boolean(importing),
+              title: t('import.formats'),
+              onClick: () => fileInput.current?.click(),
+            }, h(Icon, { name: 'plus' }), importing ? t('import.busy') : t('import.button')),
           ),
-          h('button', {
-            type: 'button',
-            'data-readkit-remove-book': book.id,
-            disabled: Boolean(removing),
-            title: t('book.removeTitle'),
-            onClick: onRemove,
-            style: { ...styles.bookRemove, ...(removing ? styles.addBusy : {}) },
-          }, removing ? t('book.removing') : t('book.remove')),
         ),
-        h('div', { style: styles.progress },
-          h('div', { style: { ...styles.progressFill, width: `${percent}%` } }),
+        h('input', {
+          ref: fileInput,
+          type: 'file',
+          accept: ACCEPT,
+          style: { display: 'none' },
+          'aria-hidden': 'true',
+          onChange: (event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) addBook(file)
+          },
+        }),
+        (status || importError || added?.warnings?.length || removeError)
+          ? h('div', { className: 'rk-messages' },
+              status ? h('div', { className: 'rk-status', role: 'status' }, status) : null,
+              added?.warnings?.length
+                ? h('div', { role: 'alert' },
+                    added.warnings.map((warning, index) => h('div', {
+                      key: `${warning}-${index}`,
+                      className: 'rk-warning',
+                    }, t(WARNING_KEYS[warning] ?? 'import.warnOther'))))
+                : null,
+              importError
+                ? h('div', { className: 'rk-error', role: 'alert' }, `${t('import.failed')}: ${importError}`)
+                : null,
+              removeError
+                ? h('div', { 'data-readkit-remove-error': '', className: 'rk-error', role: 'alert' }, removeError)
+                : null,
+            )
+          : null,
+        h('div', { className: 'rk-scroll' },
+          h('div', { className: 'rk-ui-page' },
+            failed
+              ? h('div', { className: 'rk-error' }, `${t('error')}: ${failed}`)
+              : books === null
+                ? h('div', { className: 'rk-note' }, t('shelf.loading'))
+                : books.length === 0
+                  ? h('div', { className: 'rk-empty' }, t('shelf.empty'))
+                  : h('div', { className: 'rk-book-list' }, books.map(book => {
+                      const percent = book.chapters ? Math.round((book.done / book.chapters) * 100) : 0
+                      return h('div', { key: book.id, className: 'rk-book-row' },
+                        h('button', {
+                          type: 'button',
+                          className: 'rk-book-main',
+                          'data-readkit-open-book': book.id,
+                          onClick: () => onOpenBook(book.id),
+                          title: String(book.title ?? book.id),
+                        },
+                          h('span', { className: 'rk-book-line' },
+                            h('span', { className: 'rk-book-title' }, String(book.title ?? book.id)),
+                            h('span', { className: 'rk-book-meta' },
+                              `${book.done}/${book.chapters} ${t('book.chapters')}`),
+                          ),
+                          h('span', { className: 'rk-book-progress' },
+                            h('span', {
+                              className: 'rk-progress-fill',
+                              style: { width: `${Math.max(0, Math.min(100, percent))}%` },
+                            })
+                          ),
+                        ),
+                        h('button', {
+                          type: 'button',
+                          className: 'rk-btn rk-btn-danger-ghost',
+                          'data-readkit-remove-book': book.id,
+                          disabled: Boolean(removing),
+                          title: t('book.removeTitle'),
+                          onClick: () => removeBook(book),
+                        }, removing === book.id ? t('book.removing') : t('book.remove')),
+                      )
+                    })),
+          ),
         ),
-        open ? h(BookChapters, {
-          key: `${book.id}:${revision}`,
-          id: book.id,
-          t,
-          workspaceId,
-          library,
-          askAI,
-        }) : null,
       )
     }
 
-    /** 目录：全书搜索、书签与章节列表，点开读原文；返回目录时定位到刚读的章节。 */
-    function BookChapters({ id, t, workspaceId, library, askAI }) {
+    /** 一本书：目录、全书搜索、书签与章节列表；点章节进入阅读器。 */
+    function BookView({ t, bookId, lastNo, onBack, onOpenChapter }) {
       const [book, setBook] = useState(null)
-      const [chapter, setChapter] = useState(null)
-      const [lastNo, setLastNo] = useState(null)
-      const [target, setTarget] = useState(null)
+      const [bookError, setBookError] = useState('')
       const [bookmarks, setBookmarks] = useState([])
+      const [reloads, setReloads] = useState(0)
       const [query, setQuery] = useState('')
       const [results, setResults] = useState(null)
       const [searchTotal, setSearchTotal] = useState(0)
@@ -1589,35 +2050,41 @@ window.__ModuleLoader__.load({
       const [searching, setSearching] = useState(false)
       const [searchFailed, setSearchFailed] = useState(false)
       const [illustratedNos, setIllustratedNos] = useState(() => new Set())
+      const [removing, setRemoving] = useState(false)
+      const [removeError, setRemoveError] = useState('')
       const listRef = useRef(null)
       const debounceRef = useRef(null)
       const searchToken = useRef(0)
+      const loadedRef = useRef(false)
 
       useEffect(() => {
         let live = true
-        fetch(`/readkit/api/book?id=${encodeURIComponent(id)}`)
-          .then(response => response.json())
+        setBookError('')
+        fetch(`/readkit/api/book?id=${encodeURIComponent(bookId)}`)
+          .then(async response => {
+            if (!response.ok) throw new Error('book request failed')
+            return response.json()
+          })
           .then(data => { if (live) setBook(data) })
-          .catch(() => {})
+          .catch(() => { if (live) setBookError(t('book.loadFailed')) })
         return () => { live = false }
-      }, [id])
+      }, [bookId, reloads])
 
       useEffect(() => {
         let live = true
-        fetch(`/readkit/api/bookmarks?id=${encodeURIComponent(id)}`)
+        fetch(`/readkit/api/bookmarks?id=${encodeURIComponent(bookId)}`)
           .then(response => response.json())
           .then(data => {
             if (live) setBookmarks(Array.isArray(data?.bookmarks) ? data.bookmarks : [])
           })
           .catch(() => {})
         return () => { live = false }
-      }, [id])
+      }, [bookId, reloads])
 
       // 目录里标记已有插图本的章节；请求失败静默，不影响目录。
       useEffect(() => {
-        if (chapter !== null) return
         let live = true
-        fetch(`/readkit/api/illustrated?id=${encodeURIComponent(id)}`)
+        fetch(`/readkit/api/illustrated?id=${encodeURIComponent(bookId)}`)
           .then(response => {
             if (!response.ok) throw new Error(`readkit illustrated failed: ${response.status}`)
             return response.json()
@@ -1634,15 +2101,17 @@ window.__ModuleLoader__.load({
           })
           .catch(() => {})
         return () => { live = false }
-      }, [id, chapter])
+      }, [bookId, reloads])
 
+      // 从阅读器回到目录时定位到刚读的章节。
       useEffect(() => {
-        if (chapter !== null || lastNo === null) return
+        if (!book || lastNo === null || lastNo === undefined || loadedRef.current) return
+        loadedRef.current = true
         const row = listRef.current?.querySelector(`[data-chapter="${lastNo}"]`)
         if (!row) return
-        row.scrollIntoView({ block: 'center' })
-        row.focus({ preventScroll: true })
-      }, [chapter, lastNo, book])
+        if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' })
+        if (typeof row.focus === 'function') row.focus({ preventScroll: true })
+      }, [book, lastNo])
 
       const cancelDebounce = () => {
         if (debounceRef.current !== null) {
@@ -1671,7 +2140,7 @@ window.__ModuleLoader__.load({
         const token = ++searchToken.current
         setSearching(true)
         setSearchFailed(false)
-        fetch(`/readkit/api/search?id=${encodeURIComponent(id)}&q=${encodeURIComponent(q)}`)
+        fetch(`/readkit/api/search?id=${encodeURIComponent(bookId)}&q=${encodeURIComponent(q)}`)
           .then(response => {
             if (!response.ok) throw new Error(`readkit search failed: ${response.status}`)
             return response.json()
@@ -1684,9 +2153,8 @@ window.__ModuleLoader__.load({
             setSearchTruncated(Boolean(data?.truncated))
             setSearching(false)
           })
-          .catch(error => {
+          .catch(() => {
             if (token !== searchToken.current) return
-            console.error('[readkit] search failed', error)
             setResults(null)
             setSearching(false)
             setSearchFailed(true)
@@ -1714,79 +2182,56 @@ window.__ModuleLoader__.load({
         }
       }, [query])
 
-      const openChapter = (nextNo, nextJump) => {
-        const value = Number(nextNo)
-        setTarget(nextJump
-          ? { no: value, offset: Number(nextJump.offset) || 0, length: Number(nextJump.length) || 0 }
-          : null)
-        setLastNo(value)
-        setChapter(value)
+      async function removeBook() {
+        if (removing) return
+        const title = String(book?.title ?? bookId)
+        const confirmed = typeof window !== 'undefined' && typeof window.confirm === 'function'
+          ? window.confirm(fill(t('book.removeConfirm'), { title }))
+          : false
+        if (!confirmed) return
+        setRemoveError('')
+        setRemoving(true)
+        try {
+          let response
+          try {
+            response = await fetch(`/readkit/api/remove?id=${encodeURIComponent(bookId)}`, { method: 'POST' })
+          } catch {
+            throw new Error(t('book.removeFailed'))
+          }
+          let data = null
+          try { data = await response.json() } catch { /* 非 JSON 错误响应 */ }
+          if (!response.ok || !data?.ok) {
+            const message = typeof data?.error === 'string' ? data.error.trim() : ''
+            throw new Error(message || t('book.removeFailed'))
+          }
+          onBack()
+        } catch (error) {
+          setRemoveError(String(error?.message ?? error) || t('book.removeFailed'))
+        } finally {
+          setRemoving(false)
+        }
       }
 
-      const upsertBookmark = (bookmark) => {
-        if (!bookmark) return
-        setBookmarks(list => {
-          const next = list.filter(item => Number(item.no) !== Number(bookmark.no))
-          next.push(bookmark)
-          next.sort((a, b) => Number(a.no) - Number(b.no))
-          return next
-        })
-      }
-
-      const removeBookmark = (no) => {
-        setBookmarks(list => list.filter(item => Number(item.no) !== Number(no)))
-      }
-
-      if (chapter !== null) {
-        const toc = book?.toc ?? []
-        const index = toc.findIndex(item => item.no === chapter)
-        const current = index >= 0 ? toc[index] : undefined
-        const prevChapter = index > 0 ? toc[index - 1] : null
-        const nextChapter = index >= 0 && index < toc.length - 1 ? toc[index + 1] : null
-        return h(Reader, {
-          id,
-          no: chapter,
-          t,
-          bookTitle: book?.title ?? id,
-          chapterTitle: current?.title ?? '',
-          chapterChars: current?.chars ?? 0,
-          chapterPages: current?.pages ?? '',
-          workspaceId,
-          library,
-          askAI,
-          prevChapter,
-          nextChapter,
-          chapterPosition: index >= 0 ? `${index + 1} / ${toc.length}` : '',
-          jump: target,
-          bookmarked: bookmarks.some(item => Number(item.no) === chapter),
-          onBookmarkAdded: upsertBookmark,
-          onBookmarkRemoved: removeBookmark,
-          onSwitch: (nextNo) => openChapter(nextNo, null),
-          onBack: () => {
-            setTarget(null)
-            setChapter(null)
-          },
-        })
-      }
-      if (book === null) return h('div', { style: styles.note }, t('shelf.loading'))
-
+      const toc = Array.isArray(book?.toc) ? book.toc : []
+      const doneCount = toc.filter(item => item && item.done).length
       const trimmed = query.trim()
       const bookmarkNos = new Set(bookmarks.map(item => Number(item.no)))
+
       let searchNode = null
       if (trimmed) {
         if (searching) {
-          searchNode = h('div', { style: styles.status }, t('search.searching'))
+          searchNode = h('div', { className: 'rk-status', role: 'status' }, t('search.searching'))
         } else if (searchFailed) {
-          searchNode = h('div', { style: styles.error, role: 'alert' }, t('search.failed'))
+          searchNode = h('div', { className: 'rk-error', role: 'alert' }, t('search.failed'))
         } else if (results !== null) {
           if (results.length === 0) {
-            searchNode = h('div', { style: styles.status }, t('search.empty'))
+            searchNode = h('div', { className: 'rk-status' }, t('search.empty'))
           } else {
-            searchNode = h('div', { style: styles.searchResults },
-              h('div', { style: styles.status },
+            searchNode = h('div', null,
+              h('div', { className: 'rk-status' },
                 fill(t('search.results'), { count: searchTotal })),
               searchTruncated
-                ? h('div', { style: styles.status },
+                ? h('div', { className: 'rk-status' },
                     fill(t('search.truncated'), { shown: results.length, total: searchTotal }))
                 : null,
               results.map((result, index) => h('button', {
@@ -1794,20 +2239,20 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 'data-readkit-result': '',
                 'data-chapter': result.no,
-                onClick: () => openChapter(result.no, {
+                onClick: () => onOpenChapter(result.no, {
                   offset: result.offset,
                   length: result.length,
                 }),
-                style: styles.result,
+                className: 'rk-result',
               },
-                h('div', { style: styles.resultHead },
-                  h('span', { style: styles.resultTitle }, `${result.no} · ${result.title ?? ''}`),
-                  h('span', { style: styles.meta },
+                h('div', { className: 'rk-result-head' },
+                  h('span', { className: 'rk-result-title' }, `${result.no} · ${result.title ?? ''}`),
+                  h('span', { className: 'rk-bar-meta' },
                     fill(t('search.line'), { line: result.line ?? 0 })),
                 ),
-                h('div', { style: styles.resultContext },
+                h('div', { className: 'rk-result-context' },
                   String(result.before ?? ''),
-                  h('mark', { style: styles.mark }, String(result.match ?? '')),
+                  h('mark', null, String(result.match ?? '')),
                   String(result.after ?? ''),
                 ),
               )),
@@ -1816,209 +2261,264 @@ window.__ModuleLoader__.load({
         }
       }
 
-      return h('div', null,
-        h('div', { style: styles.searchBox },
-          h('input', {
-            type: 'search',
-            value: query,
-            placeholder: t('search.placeholder'),
-            'aria-label': t('search.placeholder'),
-            'data-readkit-search': '',
-            onChange: (event) => setQuery(event.target.value),
-            onKeyDown: (event) => {
-              if (event.key !== 'Enter') return
-              event.preventDefault()
-              runSearch(query)
-            },
-            style: styles.searchInput,
+      return h('div', { className: 'rk-view', 'data-readkit-bookview': '' },
+        h('div', { className: 'rk-bar' },
+          h(BackButton, {
+            label: t('shelf.back'),
+            title: t('shelf.backTitle'),
+            onClick: onBack,
+            'data-readkit-back': '',
           }),
-          h('button', {
-            type: 'button',
-            'data-readkit-search-submit': '',
-            onClick: () => runSearch(query),
-            style: styles.searchButton,
-          }, t('search.button')),
-          h('button', {
-            type: 'button',
-            'data-readkit-search-clear': '',
-            onClick: () => {
-              setQuery('')
-              resetSearch()
-            },
-            style: styles.searchButton,
-          }, t('search.clear')),
-        ),
-        searchNode,
-        h('div', { 'data-readkit-bookmarks': '', style: styles.bookmarks },
-          h('div', { style: styles.sectionTitle },
-            h('span', null, t('bookmark.section')),
-            h('span', { style: styles.meta }, String(bookmarks.length)),
+          h('div', { className: 'rk-bar-context' },
+            h('span', { className: 'rk-bar-title', title: String(book?.title ?? bookId) },
+              String(book?.title ?? bookId)),
+            toc.length > 0
+              ? h('span', { className: 'rk-bar-meta' }, `${doneCount}/${book?.chapters ?? toc.length} ${t('book.chapters')}`)
+              : null,
           ),
-          bookmarks.length === 0
-            ? h('div', { style: styles.bookmarkEmpty }, t('bookmark.empty'))
-            : bookmarks.map(bookmark => h('button', {
-                key: `${bookmark.no}:${bookmark.offset ?? 0}`,
-                type: 'button',
-                'data-readkit-bookmark': '',
-                'data-chapter': bookmark.no,
-                onClick: () => openChapter(bookmark.no, {
-                  offset: bookmark.offset,
-                  length: 0,
-                }),
-                style: styles.bookmarkRow,
-              },
-                h('div', { style: styles.bookmarkHead },
-                  h('span', { style: styles.title }, `${bookmark.no} · ${bookmark.title ?? ''}`),
-                ),
-                h('div', { style: styles.bookmarkExcerpt }, bookmark.excerpt ?? ''),
-              )),
+          h('button', {
+            type: 'button',
+            className: 'rk-btn rk-btn-danger-ghost',
+            'data-readkit-remove-book': bookId,
+            disabled: removing,
+            'aria-busy': removing ? true : undefined,
+            title: t('book.removeTitle'),
+            onClick: removeBook,
+          }, removing ? t('book.removing') : t('book.remove')),
         ),
-        h('div', { ref: listRef }, (book.toc ?? []).map(item => h(Row, {
-          key: item.no,
-          chapterNo: item.no,
-          current: item.no === lastNo,
-          onClick: () => openChapter(item.no, null),
-          extraStyle: {
-            paddingLeft: 22, paddingTop: 4, paddingBottom: 4,
-            ...(item.no === lastNo
-              ? {
-                  background: 'var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,.05))',
-                  boxShadow: 'inset 2px 0 0 var(--dsw-alias-state-business-primary, #2f6bff)',
-                }
-              : {}),
-          },
-        },
-          h('span', { style: styles.title },
-            `${item.done ? '✅' : '⬜'} ${bookmarkNos.has(Number(item.no)) ? '★ ' : ''}${item.title}`),
-          illustratedNos.has(Number(item.no))
-            ? h('span', {
-                'data-readkit-illustrated-mark': '',
-                title: t('illustrated.mark'),
-                'aria-label': t('illustrated.mark'),
-                style: styles.illustratedMark,
-              }, '🖼')
-            : null,
-          h('span', { style: styles.meta }, String(item.chars)),
-          item.pages
-            ? h('span', {
-                'data-readkit-chapter-pages': '',
-                style: styles.meta,
-              }, fill(t('chapter.pages'), { pages: item.pages }))
-            : null,
-        ))),
+        h('div', { className: 'rk-scroll' },
+          h('div', { className: 'rk-ui-page' },
+            removeError
+              ? h('div', { 'data-readkit-remove-error': '', className: 'rk-error', role: 'alert' }, removeError)
+              : null,
+            bookError && !book
+              ? h('div', { className: 'rk-error', role: 'alert' },
+                  bookError,
+                  h('button', {
+                    type: 'button',
+                    className: 'rk-btn rk-btn-outline',
+                    onClick: () => setReloads(value => value + 1),
+                    style: { marginLeft: 8 },
+                  }, t('common.retry')))
+              : null,
+            book === null && !bookError
+              ? h('div', { className: 'rk-note' }, t('shelf.loading'))
+              : null,
+            book !== null
+              ? h('div', null,
+                  h('div', { className: 'rk-search-row' },
+                    h('div', { className: 'rk-search-wrap' },
+                      h('span', { className: 'rk-search-icon' }, h(Icon, { name: 'search' })),
+                      h('input', {
+                        type: 'search',
+                        value: query,
+                        placeholder: t('search.placeholder'),
+                        'aria-label': t('search.placeholder'),
+                        'data-readkit-search': '',
+                        onChange: (event) => setQuery(event.target.value),
+                        onKeyDown: (event) => {
+                          if (event.key !== 'Enter') return
+                          event.preventDefault()
+                          runSearch(query)
+                        },
+                        className: 'rk-input rk-search-input',
+                      }),
+                    ),
+                    h('button', {
+                      type: 'button',
+                      'data-readkit-search-submit': '',
+                      onClick: () => runSearch(query),
+                      className: 'rk-btn rk-btn-outline',
+                    }, t('search.button')),
+                    h('button', {
+                      type: 'button',
+                      'data-readkit-search-clear': '',
+                      onClick: () => {
+                        setQuery('')
+                        resetSearch()
+                      },
+                      className: 'rk-btn',
+                    }, t('search.clear')),
+                  ),
+                  searchNode,
+                  h('div', { 'data-readkit-bookmarks': '', className: 'rk-bookmarks' },
+                    h('div', { className: 'rk-section-head' },
+                      h('span', { className: 'rk-section-title' }, t('bookmark.section')),
+                      h('span', { className: 'rk-section-meta' }, String(bookmarks.length)),
+                    ),
+                    bookmarks.length === 0
+                      ? h('div', { className: 'rk-note', style: { paddingTop: 4, paddingBottom: 8 } }, t('bookmark.empty'))
+                      : bookmarks.map(bookmark => h('button', {
+                          key: `${bookmark.no}:${bookmark.offset ?? 0}`,
+                          type: 'button',
+                          'data-readkit-bookmark': '',
+                          'data-chapter': bookmark.no,
+                          onClick: () => onOpenChapter(bookmark.no, {
+                            offset: bookmark.offset,
+                            length: 0,
+                          }),
+                          className: 'rk-row',
+                        },
+                          h(Icon, { name: 'bookmarkFilled' }),
+                          h('span', { className: 'rk-row-main' },
+                            h('span', { className: 'rk-row-title' }, `${bookmark.no} · ${bookmark.title ?? ''}`),
+                            h('span', { className: 'rk-row-sub' }, String(bookmark.excerpt ?? '')),
+                          ),
+                        )),
+                  ),
+                  h('div', { className: 'rk-book-list', ref: listRef },
+                    toc.map(item => h('button', {
+                      key: item.no,
+                      type: 'button',
+                      'data-readkit-open-chapter': item.no,
+                      'data-chapter': item.no,
+                      'aria-current': Number(item.no) === Number(lastNo) ? 'true' : undefined,
+                      onClick: () => onOpenChapter(item.no, null),
+                      className: `rk-row rk-chapter-row${Number(item.no) === Number(lastNo) ? ' rk-row-current' : ''}`,
+                    },
+                      h('span', { className: `rk-chapter-mark${item.done ? ' rk-chapter-mark-read' : ''}` },
+                        h(Icon, { name: item.done ? 'check' : 'square', size: 13 })),
+                      h('span', { className: 'rk-row-no' }, String(item.no)),
+                      h('span', { className: 'rk-row-main' },
+                        h('span', { className: 'rk-row-title' }, String(item.title ?? '')),
+                        h('span', { className: 'rk-row-sub rk-chapter-sub' },
+                          item.pages
+                            ? h('span', { 'data-readkit-chapter-pages': '' },
+                                fill(t('chapter.pages'), { pages: item.pages }))
+                            : null,
+                          h('span', null, String(item.chars ?? '')),
+                        ),
+                      ),
+                      h('span', { className: 'rk-row-flags' },
+                        illustratedNos.has(Number(item.no))
+                          ? h('span', {
+                              'data-readkit-illustrated-mark': '',
+                              title: t('illustrated.mark'),
+                              'aria-label': t('illustrated.mark'),
+                              role: 'img',
+                              style: { display: 'inline-flex' },
+                            }, h(Icon, { name: 'image', size: 13 }))
+                          : null,
+                        bookmarkNos.has(Number(item.no))
+                          ? h('span', {
+                              title: t('bookmark.section'),
+                              'aria-label': t('bookmark.section'),
+                              role: 'img',
+                              style: { display: 'inline-flex' },
+                            }, h(Icon, { name: 'bookmarkFilled', size: 12 }))
+                          : null,
+                      ),
+                    )),
+                  ),
+                )
+              : null,
+          ),
+        ),
       )
     }
 
-    /** 阅读器：一章原文 / 译文三模式，可切上下章、加书签、搜索定位，并新开对话让 AI 帮读、翻译或做插图本。 */
-    function Reader({
-      id, no, t, onBack, bookTitle, chapterTitle, chapterChars, chapterPages,
-      workspaceId, library, askAI, prevChapter, nextChapter, chapterPosition, onSwitch,
-      jump, bookmarked, onBookmarkAdded, onBookmarkRemoved,
+    /** 插图本：在面板内用 sandbox iframe 只读展示，可返回章节或在新标签打开。 */
+    function IllustrationView({ t, edition, onBack }) {
+      const url = typeof edition?.url === 'string' ? edition.url : ''
+      const title = typeof edition?.title === 'string' && edition.title
+        ? edition.title
+        : t('illustration.frameTitle')
+      return h('div', { className: 'rk-view', 'data-readkit-illustration': '' },
+        h('div', { className: 'rk-bar' },
+          h(BackButton, {
+            label: t('illustration.back'),
+            title: t('illustration.back'),
+            onClick: onBack,
+            'data-readkit-illustration-back': '',
+            'data-readkit-back': '',
+          }),
+          h('span', { className: 'rk-bar-title', title }, title),
+          h('a', {
+            'data-readkit-illustration-newtab': '',
+            href: url || '#',
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            className: 'rk-btn rk-btn-outline',
+          }, t('illustration.newtab')),
+        ),
+        h('iframe', {
+          'data-readkit-illustration-frame': '',
+          src: url,
+          sandbox: '',
+          title,
+          referrerPolicy: 'no-referrer',
+          className: 'rk-frame',
+        }),
+      )
+    }
+
+    /** 阅读器：顶部章节栏 + 模式 rail + 纸感阅读面；查词、学习、问问 AI、插图本与任务进度都在这里。 */
+    function ReaderView({
+      t, bookId, no, jump, session,
+      onBack, onSwitchChapter, onOpenIllustration,
+      immersive, canImmersive, onToggleImmersive, onExitImmersive,
+      jobs, onStartTranslate, onStartIllustrate, onCancelJob, onDismissJob, onRetryJob,
+      chapterRefresh,
     }) {
+      const id = bookId
       const [result, setResult] = useState(null)
-      const [aiBusy, setAiBusy] = useState(null)
-      const [askError, setAskError] = useState('')
+      const [reloads, setReloads] = useState(0)
+      const [book, setBook] = useState(null)
+      const [bookmarks, setBookmarks] = useState([])
       const [bookmarkBusy, setBookmarkBusy] = useState(false)
       const [bookmarkError, setBookmarkError] = useState('')
-      const [mode, setMode] = useState('original')
       const [editions, setEditions] = useState([])
       const [editionsLoaded, setEditionsLoaded] = useState(false)
-      const [viewing, setViewing] = useState(null)
-      const [notice, setNotice] = useState(null)
-      const [reloads, setReloads] = useState(0)
-      // 学习层：查词弹层与学习阅读视图。全部由用户动作触发，不在挂载时请求。
-      const [lookup, setLookup] = useState(null)
-      const [studyOpen, setStudyOpen] = useState(false)
-      const [studyMode, setStudyMode] = useState('annotate')
-      const [studyDirection, setStudyDirection] = useState('zh-en')
-      const [studyLevel, setStudyLevel] = useState('B1')
-      const [studyRatio, setStudyRatio] = useState('12')
+      const [readingMode, setReadingMode] = useState(() => (
+        session && READING_MODES.includes(session.readingMode) ? session.readingMode : 'original'))
+      const [studyLevel, setStudyLevel] = useState(() => (
+        session && STUDY_LEVELS.includes(session.studyLevel) ? session.studyLevel : 'B1'))
+      const [studyRatio, setStudyRatio] = useState(() => {
+        if (session && session.studyRatio !== undefined && session.studyRatio !== null && session.studyRatio !== '') {
+          return String(session.studyRatio)
+        }
+        return '12'
+      })
+      const [studyResults, setStudyResults] = useState(() => (
+        session && session.studyResults && typeof session.studyResults === 'object' ? session.studyResults : {}))
       const [studyConfig, setStudyConfig] = useState(null)
       const [studyConfigState, setStudyConfigState] = useState('idle')
       const [studyConfigError, setStudyConfigError] = useState('')
       const [studyGenerating, setStudyGenerating] = useState(false)
-      const [studyResult, setStudyResult] = useState(null)
       const [studyError, setStudyError] = useState('')
+      const [lookup, setLookup] = useState(null)
+      const [askOpen, setAskOpen] = useState(false)
+      const [askMessages, setAskMessages] = useState([])
+      const [askInput, setAskInput] = useState('')
+      const [askStreaming, setAskStreaming] = useState(false)
+      const [askStatus, setAskStatus] = useState('idle')
+      const [askError, setAskError] = useState('')
+      const [askSelection, setAskSelection] = useState('')
+
       const aliveRef = useRef(true)
-      const latestNo = useRef(no)
-      const askToken = useRef(0)
+      const scrollerRef = useRef(null)
+      const sessionRef = useRef(session || {})
+      const noRef = useRef(no)
+      const lastNoRef = useRef(no)
       const lookupToken = useRef(0)
       const configToken = useRef(0)
       const studyToken = useRef(0)
-      const selectionStamp = useRef({ word: '', at: 0 })
-      const readerRef = useRef(null)
-      const bodyRef = useRef(null)
-      latestNo.current = no
+      const askToken = useRef(0)
+      const askControllerRef = useRef(null)
+      const pendingScroll = useRef(null)
+      const appliedChapterRef = useRef(null)
+      const lastSelectionRef = useRef('')
+      const selectionStamp = useRef({ word: '', at: 0, source: '' })
+      const askInputRef = useRef(null)
+      const askListRef = useRef(null)
+      const askButtonRef = useRef(null)
+      sessionRef.current = session || {}
+      noRef.current = no
 
-      useEffect(() => {
-        aliveRef.current = true
-        return () => { aliveRef.current = false }
-      }, [])
-
-      useEffect(() => {
-        let live = true
-        fetch(`/readkit/api/chapter?id=${encodeURIComponent(id)}&no=${no}`)
-          .then(response => {
-            if (!response.ok) throw new Error(`readkit chapter failed: ${response.status}`)
-            return response.json()
-          })
-          .then(value => { if (live) setResult({ ...(value ?? {}), no }) })
-          .catch(() => {
-            if (!live) return
-            // 刷新失败时保留已经可读的原文，不把整个面板换成错误。
-            setResult(previous => (
-              previous && previous.no === no && !previous.error
-                ? previous
-                : { no, error: t('error') }
-            ))
-          })
-        return () => { live = false }
-      }, [id, no, reloads])
-
-      useEffect(() => {
-        let live = true
-        fetch(`/readkit/api/illustrated?id=${encodeURIComponent(id)}`)
-          .then(response => {
-            if (!response.ok) throw new Error(`readkit illustrated failed: ${response.status}`)
-            return response.json()
-          })
-          .then(data => {
-            if (!live) return
-            setEditions(Array.isArray(data?.editions) ? data.editions : [])
-          })
-          .catch(() => { /* 插图本列表读取失败时静默，不影响原文阅读 */ })
-          .finally(() => { if (live) setEditionsLoaded(true) })
-        return () => { live = false }
-      }, [id, reloads])
-
-      useEffect(() => {
-        askToken.current += 1
-        setAiBusy(null)
-        setAskError('')
-        setBookmarkBusy(false)
-        setBookmarkError('')
-        setViewing(null)
-        setNotice(null)
-        // 切换章节时退出学习视图、关闭查词弹层并清空学习状态。
-        lookupToken.current += 1
-        configToken.current += 1
-        studyToken.current += 1
-        selectionStamp.current = { word: '', at: 0 }
-        setLookup(null)
-        setStudyOpen(false)
-        setStudyConfig(null)
-        setStudyConfigState('idle')
-        setStudyConfigError('')
-        setStudyGenerating(false)
-        setStudyResult(null)
-        setStudyError('')
-        if (bodyRef.current) bodyRef.current.scrollTop = 0
-        readerRef.current?.scrollIntoView({ block: 'start' })
-      }, [no])
-
+      // ---------------------------------------------------------- 派生数据
       const data = result && result.no === no ? result : null
       const text = typeof data?.text === 'string' ? data.text : ''
-      const activeJump = jump && jump.no === no ? jump : null
+      const activeJump = jump && Number(jump.no) === Number(no) ? jump : null
       const translation = data && data.translation && typeof data.translation === 'object'
         ? data.translation
         : null
@@ -2027,70 +2527,76 @@ window.__ModuleLoader__.load({
         : null
       const hasTranslation = Boolean(translation && translationBlocks)
       const canParallel = hasTranslation && translation.aligned !== false
-      const safeMode = mode === 'parallel'
-        ? (canParallel ? 'parallel' : 'original')
-        : mode === 'zh'
-          ? (hasTranslation ? 'zh' : 'original')
-          : 'original'
       const language = typeof data?.language === 'string' ? data.language : ''
-      const sourceBlocks = Array.isArray(data?.blocks) ? data.blocks : (text ? [text] : [])
-      const showTranslate = Boolean(data && !data.error && !hasTranslation && language !== 'zh')
-      const translatedTitle = typeof translation?.title === 'string' ? translation.title.trim() : ''
-      // 学习模式可用性：英文原章可标难词；中混英需中文原章或就绪译文，英混中需英文原章。
+      const isZh = language === 'zh'
       const chapterReady = Boolean(data && !data.error)
-      const canAnnotateStudy = chapterReady && language !== 'zh'
-      const canMixedZhEn = chapterReady && (language === 'zh' || hasTranslation)
-      const canMixedEnZh = chapterReady && language !== 'zh'
-      const canMixedStudy = canMixedZhEn || canMixedEnZh
-      const studyAvailable = canAnnotateStudy || canMixedStudy
+      const sourceBlocks = Array.isArray(data?.blocks) ? data.blocks : (text ? [text] : [])
+      const translatedTitle = typeof translation?.title === 'string' ? translation.title.trim() : ''
+      const canMixedZhEn = chapterReady && (isZh || hasTranslation)
+      const canMixedEnZh = chapterReady && !isZh
+      const canAnnotate = chapterReady && !isZh
+      const chapterKey = `${id}:${no}`
+      const loadingReason = data && data.error ? t('mode.whyError') : t('mode.whyLoading')
+      const modeReasons = {
+        original: chapterReady ? '' : loadingReason,
+        parallel: !chapterReady
+          ? loadingReason
+          : canParallel
+            ? ''
+            : (hasTranslation && translation.aligned === false
+                ? t('mode.whyNotAligned')
+                : (isZh ? t('mode.whyZhChapter') : t('mode.whyNeedTranslate'))),
+        zh: !chapterReady
+          ? loadingReason
+          : hasTranslation
+            ? ''
+            : (isZh ? t('mode.whyZhChapter') : t('mode.whyNeedTranslate')),
+        'mixed-zh-en': !chapterReady
+          ? loadingReason
+          : canMixedZhEn ? '' : t('mode.whyNeedTranslate'),
+        'mixed-en-zh': !chapterReady
+          ? loadingReason
+          : canMixedEnZh ? '' : t('mode.whyNoEnglishBase'),
+        annotate: !chapterReady
+          ? loadingReason
+          : canAnnotate ? '' : t('mode.whyNoAnnotate'),
+      }
+      const available = {
+        original: chapterReady,
+        parallel: canParallel,
+        zh: hasTranslation,
+        'mixed-zh-en': canMixedZhEn,
+        'mixed-en-zh': canMixedEnZh,
+        annotate: canAnnotate,
+      }
+      let safeMode = READING_MODES.includes(readingMode) ? readingMode : 'original'
+      if (data && (!chapterReady || !available[safeMode])) safeMode = 'original'
+      if (activeJump) safeMode = 'original'
+      const effectiveMode = safeMode
+      const studyModeName = effectiveMode === 'annotate'
+        ? 'annotate'
+        : (effectiveMode === 'mixed-zh-en' || effectiveMode === 'mixed-en-zh') ? 'mixed' : null
+      const studyDirection = effectiveMode === 'mixed-en-zh' ? 'en-zh' : 'zh-en'
+      const studyKey = studyModeName === 'annotate'
+        ? 'annotate'
+        : studyModeName === 'mixed' ? `mixed:${studyDirection}` : ''
+      const activeStudyResult = studyKey ? (studyResults[studyKey] || null) : null
+      const isStudy = Boolean(studyModeName)
       const studyLlmReady = studyConfigState === 'ready' && studyConfig?.llmAvailable === true
-      const studyDirectionAvailable = (studyDirection === 'en-zh' && canMixedEnZh)
-        || (studyDirection === 'zh-en' && canMixedZhEn)
-      const studyModeUsable = (studyMode === 'annotate' && canAnnotateStudy)
-        || (studyMode === 'mixed' && canMixedStudy && studyDirectionAvailable)
-      const canGenerateStudy = studyLlmReady && !studyGenerating && studyModeUsable
-
-      // 章节或译文变化后，当前混读方向不可用时回落到可用方向。
-      useEffect(() => {
-        if (studyDirection === 'zh-en' && !canMixedZhEn && canMixedEnZh) setStudyDirection('en-zh')
-        else if (studyDirection === 'en-zh' && !canMixedEnZh && canMixedZhEn) setStudyDirection('zh-en')
-      }, [studyDirection, canMixedZhEn, canMixedEnZh])
-
-      // 章节数据到达后，把不可用的翻译模式回退到原文。
-      useEffect(() => {
-        if (!data) return
-        if (mode !== safeMode) setMode(safeMode)
-      }, [data, mode, safeMode])
-
-      // 搜索/书签跳转仍按原文定位：有跳转时进入原文模式。
-      useEffect(() => {
-        if (activeJump) setMode('original')
-      }, [no, activeJump])
-
-      // 章节文字渲染完成后按跳转目标定位：命中高亮滚到正文中部；书签按比例恢复位置。
-      useEffect(() => {
-        if (!data || data.error) return
-        if (safeMode !== 'original') return
-        const body = bodyRef.current
-        if (!body) return
-        const scroller = findScrollContainer(body)
-        if (activeJump && activeJump.length > 0) {
-          const mark = body.querySelector('[data-readkit-hit]')
-          if (!mark) return
-          const view = scrollViewportOf(scroller)
-          const markRect = mark.getBoundingClientRect()
-          const delta = markRect.top - view.top
-          scroller.scrollTop = Math.max(0,
-            scroller.scrollTop + delta - Math.max(0, scroller.clientHeight - markRect.height) / 2)
-          return
-        }
-        if (activeJump && activeJump.offset > 0 && text.length > 0) {
-          const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-          const ratio = Math.max(0, Math.min(1, activeJump.offset / text.length))
-          scroller.scrollTop = ratio * maxScroll
-        }
-      }, [no, data, activeJump, text, safeMode])
-
+      const canGenerateStudy = Boolean(data && !data.error && isStudy && studyLlmReady && !studyGenerating)
+      const toc = Array.isArray(book?.toc) ? book.toc : []
+      const tocIndex = toc.findIndex(item => Number(item.no) === Number(no))
+      const currentToc = tocIndex >= 0 ? toc[tocIndex] : null
+      const bookTitle = typeof book?.title === 'string' && book.title ? book.title : id
+      const title = (typeof data?.title === 'string' && data.title)
+        ? data.title
+        : (typeof currentToc?.title === 'string' ? currentToc.title : '')
+      const chapterPages = currentToc?.pages ?? ''
+      const chapterChars = Number(currentToc?.chars ?? data?.chars ?? 0)
+      const chapterPosition = tocIndex >= 0 ? `${tocIndex + 1} / ${toc.length}` : ''
+      const prevChapter = tocIndex > 0 ? toc[tocIndex - 1] : null
+      const nextChapter = tocIndex >= 0 && tocIndex < toc.length - 1 ? toc[tocIndex + 1] : null
+      const bookmarked = bookmarks.some(item => Number(item.no) === Number(no))
       const chapterEditions = editions.filter(item => (
         item && Number(item.chapterNo) === Number(no)
         && (item.status === undefined || item.status === 'ready')
@@ -2099,99 +2605,42 @@ window.__ModuleLoader__.load({
       const currentEdition = chapterEditions.reduce((best, item) => (
         !best || editionVersionOf(item) >= editionVersionOf(best) ? item : best
       ), null)
+      const translateJob = jobs?.translate && jobs.translate.key === chapterKey ? jobs.translate : null
+      const illustrateJob = jobs?.illustrate && jobs.illustrate.key === chapterKey ? jobs.illustrate : null
+      const translateJobRunning = Boolean(translateJob && (translateJob.status === 'running' || translateJob.status === 'starting'))
+      const illustrateJobRunning = Boolean(illustrateJob && (illustrateJob.status === 'running' || illustrateJob.status === 'starting'))
+      const translationStatus = !chapterReady
+        ? ''
+        : isZh
+          ? t('chapter.zhSource')
+          : hasTranslation
+            ? (translation.stale === true ? t('chapter.translationStale') : t('chapter.translationReady'))
+            : t('chapter.translationNone')
+      const showTranslate = Boolean(data && !data.error && language !== 'zh'
+        && (!hasTranslation || translation.stale === true))
 
-      function refresh() {
-        setNotice(null)
-        setAskError('')
-        setBookmarkError('')
-        setReloads(value => value + 1)
+      // ---------------------------------------------------------- 阅读位置 / 查词 / 学习
+      function capturePosition() {
+        const el = scrollerRef.current
+        pendingScroll.current = el ? Math.max(0, el.scrollTop) : null
       }
 
-      async function openAI(kind) {
-        if (aiBusy) return
-        setAskError('')
-        if (!workspaceId || !library) {
-          setAskError(t('ask.unavailable'))
-          return
-        }
-        if (typeof askAI !== 'function') {
-          setAskError(t('ask.failed'))
-          return
-        }
-        const values = {
-          book: bookTitle ?? id,
-          no,
-          title: chapterTitle || data?.title || '',
-          dir: joinPath(library, id),
-          chars: chapterChars ?? data?.chars ?? 0,
-        }
-        const promptKey = kind === 'translate'
-          ? 'translate.prompt'
-          : kind === 'illustrate'
-            ? 'illustrate.prompt'
-            : 'ask.prompt'
-        const prompt = fill(t(promptKey), values)
-        const token = ++askToken.current
-        setAiBusy(kind)
-        // 先显示“已在新对话中开始”的提示，失败时再撤掉，避免等待期间界面没有反馈。
-        if (kind === 'translate' || kind === 'illustrate') setNotice(kind)
-        try {
-          await askAI({
-            workspaceId,
-            prompt,
-            shouldOpen: () => aliveRef.current && latestNo.current === no && askToken.current === token,
-          })
-        } catch (error) {
-          if (askToken.current !== token) return
-          console.error('[readkit] ask AI failed', error)
-          report('ask-failed', error?.message ?? error)
-          setAskError(t('ask.failed'))
-          setNotice(null)
-        } finally {
-          if (askToken.current === token) setAiBusy(null)
-        }
+      function handleScroll(event) {
+        const el = event.currentTarget
+        if (!el) return
+        const max = el.scrollHeight - el.clientHeight
+        sessionRef.current.scrollRatio = max > 4
+          ? Math.max(0, Math.min(1, el.scrollTop / max))
+          : 0
       }
 
-      async function toggleBookmark() {
-        if (bookmarkBusy) return
-        setBookmarkError('')
-        setBookmarkBusy(true)
-        const chapterNo = no
-        try {
-          if (bookmarked) {
-            const response = await fetch(
-              `/readkit/api/bookmarks?id=${encodeURIComponent(id)}&no=${encodeURIComponent(chapterNo)}`,
-              { method: 'DELETE' })
-            const value = await response.json().catch(() => null)
-            if (!response.ok || !value?.ok) throw new Error('bookmark delete failed')
-            if (typeof onBookmarkRemoved === 'function') onBookmarkRemoved(chapterNo)
-          } else {
-            const body = bodyRef.current
-            const scroller = body ? findScrollContainer(body) : null
-            const maxScroll = scroller ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : 0
-            const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, scroller.scrollTop / maxScroll)) : 0
-            const offset = Math.round(ratio * text.length)
-            const response = await fetch('/readkit/api/bookmarks', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ id, no: chapterNo, offset }),
-            })
-            const value = await response.json().catch(() => null)
-            if (!response.ok || !value?.ok || !value.bookmark) {
-              throw new Error('bookmark create failed')
-            }
-            if (typeof onBookmarkAdded === 'function') onBookmarkAdded(value.bookmark)
-          }
-        } catch (error) {
-          console.error('[readkit] bookmark action failed', error)
-          report('bookmark-failed', error?.message ?? error)
-          if (latestNo.current === chapterNo) setBookmarkError(t('bookmark.failed'))
-        } finally {
-          if (latestNo.current === chapterNo) setBookmarkBusy(false)
-        }
+      function selectReadingMode(next) {
+        if (!READING_MODES.includes(next) || !available[next]) return
+        if (next === safeMode) return
+        capturePosition()
+        setReadingMode(next)
       }
 
-      // ---------------------------------------------------------- 查词
       function closeLookup() {
         lookupToken.current += 1
         setLookup(null)
@@ -2210,6 +2659,7 @@ window.__ModuleLoader__.load({
           ? options.gloss.trim().slice(0, 500)
           : ''
         const token = ++lookupToken.current
+        const chapterNo = no
         setLookup({ status: 'loading', word, seq: token, sentence, gloss })
         try {
           const body = { word }
@@ -2220,22 +2670,22 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify(body),
           })
-          const data = await response.json().catch(() => null)
-          if (!aliveRef.current || latestNo.current !== no || lookupToken.current !== token) return
-          if (!response.ok) throw new Error(learningErrorText(t, data, 'lookup.failed'))
+          const value = await response.json().catch(() => null)
+          if (!aliveRef.current || noRef.current !== chapterNo || lookupToken.current !== token) return
+          if (!response.ok) throw new Error(learningErrorText(t, value, 'lookup.failed'))
           setLookup({
             status: 'ready',
             word,
             seq: token,
             sentence,
             gloss,
-            entry: normalizeLookupEntry(data?.entry, word),
-            saved: Boolean(data?.saved),
+            entry: normalizeLookupEntry(value?.entry, word),
+            saved: Boolean(value?.saved),
             saving: false,
             saveError: '',
           })
         } catch (error) {
-          if (!aliveRef.current || latestNo.current !== no || lookupToken.current !== token) return
+          if (!aliveRef.current || noRef.current !== chapterNo || lookupToken.current !== token) return
           setLookup({
             status: 'error',
             word,
@@ -2270,9 +2720,9 @@ window.__ModuleLoader__.load({
           mnemonic: entry.mnemonic,
           source: {
             bookId: id,
-            bookTitle: bookTitle ?? id,
+            bookTitle,
             chapterNo: no,
-            chapterTitle: chapterTitle || data?.title || '',
+            chapterTitle: title || data?.title || '',
           },
         }
         try {
@@ -2299,13 +2749,13 @@ window.__ModuleLoader__.load({
 
       // 双击或拖选英文词/短语触发查词；没有选择或不是英文时不发请求。
       function handleTextSelection(event, source) {
-        if (safeMode !== 'original' || studyOpen || viewing) return
+        if (effectiveMode !== 'original' || askOpen) return
         const selection = typeof window !== 'undefined' && typeof window.getSelection === 'function'
           ? window.getSelection()
           : null
         if (!selection || selection.isCollapsed || selection.rangeCount === 0) return
-        const pre = event.currentTarget
-        if (!pre || !pre.contains(selection.anchorNode) || !pre.contains(selection.focusNode)) return
+        const container = event.currentTarget
+        if (!container || !container.contains(selection.anchorNode) || !container.contains(selection.focusNode)) return
         const word = cleanWordSelection(selection.toString())
         if (!word) return
         const now = Date.now()
@@ -2315,19 +2765,18 @@ window.__ModuleLoader__.load({
         if (stamp.word === word && source === 'dblclick' && stamp.source === 'mouseup' && now - stamp.at < 500) return
         if (stamp.word === word && source === 'mouseup' && stamp.source === 'mouseup' && now - stamp.at < 200) return
         selectionStamp.current = { word, at: now, source }
-        triggerLookup(word, { sentence: sentenceForSelection(selection, pre) })
+        triggerLookup(word, { sentence: sentenceForSelection(selection, container) })
       }
 
-      // ---------------------------------------------------------- 学习视图
-      function applyConfig(data) {
-        const llm = data && data.llm && typeof data.llm === 'object' ? data.llm : {}
-        const tts = data && data.tts && typeof data.tts === 'object' ? data.tts : {}
+      function applyStudyConfig(value) {
+        const llm = value && value.llm && typeof value.llm === 'object' ? value.llm : {}
+        const tts = value && value.tts && typeof value.tts === 'object' ? value.tts : {}
         return {
           llmAvailable: llm.available === true,
           ttsAvailable: tts.available === true,
-          levels: Array.isArray(data?.levels) ? data.levels : null,
-          defaultLevel: typeof data?.defaultLevel === 'string' ? data.defaultLevel : null,
-          ratioRange: data && data.ratioRange && typeof data.ratioRange === 'object' ? data.ratioRange : null,
+          levels: Array.isArray(value?.levels) ? value.levels : null,
+          defaultLevel: typeof value?.defaultLevel === 'string' ? value.defaultLevel : null,
+          ratioRange: value && value.ratioRange && typeof value.ratioRange === 'object' ? value.ratioRange : null,
         }
       }
 
@@ -2338,45 +2787,28 @@ window.__ModuleLoader__.load({
         setStudyConfigError('')
         try {
           const response = await fetch(learningUrl('config'))
-          const data = await response.json().catch(() => null)
-          if (!aliveRef.current || latestNo.current !== chapterNo || configToken.current !== token) return
-          if (!response.ok) throw new Error(learningErrorText(t, data, 'study.configError'))
-          setStudyConfig(applyConfig(data))
+          const value = await response.json().catch(() => null)
+          if (!aliveRef.current || noRef.current !== chapterNo || configToken.current !== token) return
+          if (!response.ok) throw new Error(learningErrorText(t, value, 'study.configError'))
+          setStudyConfig(applyStudyConfig(value))
           setStudyConfigState('ready')
         } catch (error) {
-          if (!aliveRef.current || latestNo.current !== chapterNo || configToken.current !== token) return
+          if (!aliveRef.current || noRef.current !== chapterNo || configToken.current !== token) return
           setStudyConfig(null)
           setStudyConfigState('error')
           setStudyConfigError(readableError(t, error, 'study.configError'))
         }
       }
 
-      function openStudy() {
-        if (!studyAvailable) return
-        setStudyOpen(true)
-        setStudyMode(canAnnotateStudy ? 'annotate' : 'mixed')
-        setStudyDirection(canMixedZhEn ? 'zh-en' : 'en-zh')
-        setStudyError('')
-        setStudyConfig(null)
-        fetchStudyConfig()
-      }
-
-      function closeStudy() {
-        studyToken.current += 1
-        configToken.current += 1
-        setStudyOpen(false)
-        setStudyGenerating(false)
-        setStudyError('')
-        setStudyConfig(null)
-        setStudyConfigState('idle')
-        setStudyConfigError('')
-      }
-
       async function generateStudy() {
         if (studyGenerating || !canGenerateStudy) return
-        const modeValue = studyMode === 'mixed' ? 'mixed' : 'annotate'
-        if (modeValue === 'annotate' && !canAnnotateStudy) return
-        if (modeValue === 'mixed' && (!canMixedStudy || !studyDirectionAvailable)) return
+        const modeValue = studyModeName === 'mixed' ? 'mixed' : 'annotate'
+        if (modeValue === 'annotate' && !canAnnotate) return
+        const directionValue = modeValue === 'mixed' ? studyDirection : null
+        if (modeValue === 'mixed') {
+          if (directionValue === 'zh-en' && !canMixedZhEn) return
+          if (directionValue === 'en-zh' && !canMixedEnZh) return
+        }
         const level = STUDY_LEVELS.includes(studyLevel) ? studyLevel : 'B1'
         let ratio = null
         if (modeValue === 'mixed') {
@@ -2384,9 +2816,11 @@ window.__ModuleLoader__.load({
           ratio = Number.isFinite(parsed) ? Math.min(30, Math.max(5, parsed)) : 12
         }
         const payload = { id, no, mode: modeValue, level, ratio }
-        if (modeValue === 'mixed') payload.direction = studyDirection
+        if (modeValue === 'mixed') payload.direction = directionValue
+        const key = studyKey
         const token = ++studyToken.current
         const chapterNo = no
+        capturePosition()
         setStudyGenerating(true)
         setStudyError('')
         try {
@@ -2395,186 +2829,1093 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify(payload),
           })
-          const data = await response.json().catch(() => null)
-          if (!aliveRef.current || latestNo.current !== chapterNo || studyToken.current !== token) return
-          if (!response.ok) throw new Error(learningErrorText(t, data, 'study.generateFailed'))
-          const result = data && data.result && typeof data.result === 'object' ? data.result : null
-          if (!result || !Array.isArray(result.blocks)) throw new Error(t('study.invalidResult'))
-          setStudyResult(result)
+          const value = await response.json().catch(() => null)
+          if (!aliveRef.current || noRef.current !== chapterNo || studyToken.current !== token) return
+          if (!response.ok) throw new Error(learningErrorText(t, value, 'study.generateFailed'))
+          const resultValue = value && value.result && typeof value.result === 'object' ? value.result : null
+          if (!resultValue || !Array.isArray(resultValue.blocks)) throw new Error(t('study.invalidResult'))
+          setStudyResults(previous => ({ ...previous, [key]: resultValue }))
         } catch (error) {
-          if (!aliveRef.current || latestNo.current !== chapterNo || studyToken.current !== token) return
+          if (!aliveRef.current || noRef.current !== chapterNo || studyToken.current !== token) return
           setStudyError(readableError(t, error, 'study.generateFailed'))
         } finally {
-          if (aliveRef.current && latestNo.current === chapterNo && studyToken.current === token) {
+          if (aliveRef.current && noRef.current === chapterNo && studyToken.current === token) {
             setStudyGenerating(false)
           }
         }
       }
 
-      const title = data?.title ?? chapterTitle ?? ''
-      const highlight = activeJump && activeJump.length > 0 && text.length > 0
+      function refresh() {
+        setBookmarkError('')
+        setReloads(value => value + 1)
+      }
+
+      async function toggleBookmark() {
+        if (bookmarkBusy) return
+        setBookmarkError('')
+        setBookmarkBusy(true)
+        const chapterNo = no
+        try {
+          if (bookmarked) {
+            const response = await fetch(
+              `/readkit/api/bookmarks?id=${encodeURIComponent(id)}&no=${encodeURIComponent(chapterNo)}`,
+              { method: 'DELETE' })
+            const value = await response.json().catch(() => null)
+            if (!response.ok || !value?.ok) throw new Error('bookmark delete failed')
+            setBookmarks(list => list.filter(item => Number(item.no) !== Number(chapterNo)))
+          } else {
+            const el = scrollerRef.current
+            const maxScroll = el ? Math.max(0, el.scrollHeight - el.clientHeight) : 0
+            const ratio = maxScroll > 0 && el
+              ? Math.min(1, Math.max(0, el.scrollTop / maxScroll))
+              : 0
+            const offset = Math.round(ratio * text.length)
+            const response = await fetch('/readkit/api/bookmarks', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ id, no: chapterNo, offset }),
+            })
+            const value = await response.json().catch(() => null)
+            if (!response.ok || !value?.ok || !value.bookmark) {
+              throw new Error('bookmark create failed')
+            }
+            setBookmarks(list => {
+              const next = list.filter(item => Number(item.no) !== Number(chapterNo))
+              next.push(value.bookmark)
+              next.sort((a, b) => Number(a.no) - Number(b.no))
+              return next
+            })
+          }
+        } catch (error) {
+          if (noRef.current === chapterNo) setBookmarkError(t('bookmark.failed'))
+        } finally {
+          if (noRef.current === chapterNo) setBookmarkBusy(false)
+        }
+      }
+
+      // ---------------------------------------------------------- 问问 AI（面板内 SSE）
+      function abortAskController() {
+        const controller = askControllerRef.current
+        askControllerRef.current = null
+        if (controller) {
+          try { controller.abort() } catch { /* ignore */ }
+        }
+      }
+
+      function captureSelectionText() {
+        let value = ''
+        try {
+          const selection = typeof window !== 'undefined' && typeof window.getSelection === 'function'
+            ? window.getSelection()
+            : null
+          const scroller = scrollerRef.current
+          if (selection && !selection.isCollapsed && selection.rangeCount > 0 && scroller
+            && scroller.contains(selection.anchorNode) && scroller.contains(selection.focusNode)) {
+            value = String(selection.toString() || '').replace(/\s+/g, ' ').trim()
+          }
+        } catch { /* ignore */ }
+        if (!value) value = lastSelectionRef.current || ''
+        lastSelectionRef.current = ''
+        return value ? value.slice(0, 4000) : ''
+      }
+
+      async function sendAsk(history, selectionText) {
+        const base = (Array.isArray(history) ? history : [])
+          .filter(message => message && (message.role === 'user' || message.role === 'assistant'))
+          .map(message => ({ role: message.role, content: String(message.content ?? '') }))
+        if (base.length === 0) return
+        abortAskController()
+        const token = ++askToken.current
+        const controller = typeof AbortController === 'function' ? new AbortController() : null
+        askControllerRef.current = controller
+        setAskError('')
+        setAskStreaming(true)
+        setAskStatus('streaming')
+        setAskMessages([...base, { role: 'assistant', content: '' }])
+        const requestMessages = trimAskHistory(base)
+        const selection = typeof selectionText === 'string' ? selectionText.trim() : ''
+        const body = {
+          id,
+          no,
+          messages: requestMessages,
+          scope: selection ? 'selection' : 'chapter',
+        }
+        if (selection) body.selection = selection
+        let answer = ''
+        let streamError = ''
+        const updateAssistant = (value) => {
+          if (!aliveRef.current || askToken.current !== token) return
+          setAskMessages(previous => {
+            const next = previous.slice()
+            for (let index = next.length - 1; index >= 0; index -= 1) {
+              if (next[index] && next[index].role === 'assistant') {
+                next[index] = { ...next[index], content: value }
+                return next
+              }
+            }
+            next.push({ role: 'assistant', content: value })
+            return next
+          })
+        }
+        const handleEvent = (eventValue) => {
+          if (!eventValue || typeof eventValue !== 'object') return
+          if (eventValue.type === 'delta' && typeof eventValue.text === 'string') {
+            answer += eventValue.text
+            updateAssistant(answer)
+            return
+          }
+          if (eventValue.type === 'done') {
+            if (typeof eventValue.text === 'string' && eventValue.text.length > 0) answer = eventValue.text
+            updateAssistant(answer)
+            return
+          }
+          if (eventValue.type === 'error') {
+            streamError = typeof eventValue.error === 'string' && eventValue.error.trim()
+              ? eventValue.error.trim()
+              : t('ask.failed')
+          }
+        }
+        const consumeBlock = (block) => {
+          const lines = String(block ?? '').split(/\r?\n/)
+          const dataLines = []
+          for (const line of lines) {
+            if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
+          }
+          if (dataLines.length === 0) return
+          const joined = dataLines.join('\n').trim()
+          if (!joined) return
+          try {
+            handleEvent(JSON.parse(joined))
+            return
+          } catch { /* 可能是逐行 JSON */ }
+          for (const line of dataLines) {
+            const part = line.trim()
+            if (!part) continue
+            try { handleEvent(JSON.parse(part)) } catch { /* 忽略非 JSON 行 */ }
+          }
+        }
+        try {
+          const response = await fetch(`${STUDIO_BASE}?action=ask`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+            body: JSON.stringify(body),
+            ...(controller ? { signal: controller.signal } : {}),
+          })
+          if (!aliveRef.current || askToken.current !== token) return
+          if (!response.ok) {
+            const value = await response.json().catch(() => null)
+            const message = value && typeof value.error === 'string' && value.error.trim()
+              ? value.error.trim()
+              : t('ask.failed')
+            throw new Error(message)
+          }
+          if (response.body && typeof response.body.getReader === 'function') {
+            const reader = response.body.getReader()
+            const DecoderCtor = typeof TextDecoder === 'function' ? TextDecoder : null
+            const decoder = DecoderCtor ? new DecoderCtor() : null
+            let buffer = ''
+            const pump = (chunkText) => {
+              if (!chunkText) return
+              buffer += chunkText
+              const parts = buffer.split(/\r?\n\r?\n/)
+              buffer = parts.pop() || ''
+              for (const part of parts) consumeBlock(part)
+            }
+            while (true) {
+              const chunk = await reader.read()
+              if (!chunk || chunk.done) break
+              if (!aliveRef.current || askToken.current !== token) return
+              if (decoder) pump(decoder.decode(chunk.value, { stream: true }))
+              else pump(typeof chunk.value === 'string' ? chunk.value : '')
+              if (streamError) {
+                try { await reader.cancel() } catch { /* ignore */ }
+                break
+              }
+            }
+            if (decoder) {
+              try { pump(decoder.decode()) } catch { /* ignore */ }
+            }
+            if (buffer.trim()) consumeBlock(buffer)
+          } else {
+            const raw = await response.text()
+            if (!aliveRef.current || askToken.current !== token) return
+            const trimmedRaw = String(raw || '').trim()
+            let parsed = null
+            if (trimmedRaw.startsWith('{')) {
+              try { parsed = JSON.parse(trimmedRaw) } catch { parsed = null }
+            }
+            if (parsed && typeof parsed === 'object') {
+              if (typeof parsed.error === 'string' && parsed.error.trim()) throw new Error(parsed.error.trim())
+              if (typeof parsed.text === 'string') answer = parsed.text
+              else if (typeof parsed.result === 'string') answer = parsed.result
+              updateAssistant(answer)
+            } else {
+              for (const part of String(raw || '').split(/\r?\n\r?\n/)) consumeBlock(part)
+            }
+          }
+          if (!aliveRef.current || askToken.current !== token) return
+          if (streamError) {
+            setAskError(streamError)
+            setAskStatus('error')
+            setAskStreaming(false)
+            return
+          }
+          setAskStreaming(false)
+          setAskStatus('done')
+        } catch (error) {
+          if (!aliveRef.current || askToken.current !== token) return
+          if ((controller && controller.signal.aborted) || (error && error.name === 'AbortError')) {
+            setAskStreaming(false)
+            setAskStatus('stopped')
+            return
+          }
+          setAskError(readableError(t, error, 'ask.failed'))
+          setAskStatus('error')
+          setAskStreaming(false)
+        }
+      }
+
+      function openAsk() {
+        if (!data || data.error) return
+        closeLookup()
+        const selection = captureSelectionText()
+        setAskError('')
+        setAskOpen(true)
+        setAskSelection(selection)
+        if (askMessages.length === 0 && !askStreaming) {
+          const first = [{ role: 'user', content: t('ask.first') }]
+          setAskInput('')
+          sendAsk(first, selection)
+        }
+      }
+
+      function submitAsk() {
+        if (askStreaming) return
+        const textValue = String(askInput || '').trim()
+        if (!textValue || !data || data.error) return
+        const history = []
+        for (const message of askMessages) {
+          if (!message) continue
+          if (message.role === 'user') history.push({ role: 'user', content: String(message.content ?? '') })
+          else if (message.role === 'assistant' && message.content) history.push({ role: 'assistant', content: String(message.content) })
+        }
+        history.push({ role: 'user', content: textValue })
+        setAskInput('')
+        sendAsk(history, askSelection)
+      }
+
+      function retryAsk() {
+        if (askStreaming) return
+        const history = []
+        for (const message of askMessages) {
+          if (!message) continue
+          if (message.role === 'user') history.push({ role: 'user', content: String(message.content ?? '') })
+          else if (message.role === 'assistant' && message.content) history.push({ role: 'assistant', content: String(message.content) })
+        }
+        while (history.length > 0 && history[history.length - 1].role === 'assistant') history.pop()
+        if (history.length === 0 || history[history.length - 1].role !== 'user') return
+        sendAsk(history, askSelection)
+      }
+
+      function stopAsk() {
+        if (!askStreaming) return
+        askToken.current += 1
+        abortAskController()
+        setAskStreaming(false)
+        setAskStatus('stopped')
+      }
+
+      function closeAsk() {
+        askToken.current += 1
+        abortAskController()
+        setAskStreaming(false)
+        setAskStatus(previous => (previous === 'streaming' ? 'stopped' : previous))
+        setAskOpen(false)
+        nextFrame(() => {
+          if (!aliveRef.current) return
+          const button = askButtonRef.current
+          if (button && typeof button.focus === 'function') {
+            try { button.focus({ preventScroll: true }) } catch { /* ignore */ }
+          }
+        })
+      }
+
+      function clearAsk() {
+        askToken.current += 1
+        abortAskController()
+        setAskStreaming(false)
+        setAskStatus('idle')
+        setAskError('')
+        setAskMessages([])
+        setAskInput('')
+        nextFrame(() => {
+          if (!aliveRef.current) return
+          const input = askInputRef.current
+          if (input && typeof input.focus === 'function') {
+            try { input.focus() } catch { /* ignore */ }
+          }
+        })
+      }
+
+      // ---------------------------------------------------------- 生命周期与同步
+      useEffect(() => {
+        aliveRef.current = true
+        return () => {
+          aliveRef.current = false
+          lookupToken.current += 1
+          configToken.current += 1
+          studyToken.current += 1
+          askToken.current += 1
+          abortAskController()
+        }
+      }, [])
+
+      useEffect(() => {
+        let live = true
+        fetch(`/readkit/api/chapter?id=${encodeURIComponent(id)}&no=${no}`)
+          .then(response => {
+            if (!response.ok) throw new Error(`readkit chapter failed: ${response.status}`)
+            return response.json()
+          })
+          .then(value => { if (live) setResult({ ...(value ?? {}), no }) })
+          .catch(() => {
+            if (!live) return
+            // 刷新失败时保留已经可读的原文，不把整个面板换成错误。
+            setResult(previous => (
+              previous && previous.no === no && !previous.error
+                ? previous
+                : { no, error: t('error') }
+            ))
+          })
+        return () => { live = false }
+      }, [id, no, reloads, chapterRefresh])
+
+      useEffect(() => {
+        let live = true
+        fetch(`/readkit/api/book?id=${encodeURIComponent(id)}`)
+          .then(response => (response.ok ? response.json() : Promise.reject(new Error('book failed'))))
+          .then(value => { if (live) setBook(value) })
+          .catch(() => {})
+        return () => { live = false }
+      }, [id, reloads])
+
+      useEffect(() => {
+        let live = true
+        fetch(`/readkit/api/bookmarks?id=${encodeURIComponent(id)}`)
+          .then(response => response.json())
+          .then(value => {
+            if (live) setBookmarks(Array.isArray(value?.bookmarks) ? value.bookmarks : [])
+          })
+          .catch(() => {})
+        return () => { live = false }
+      }, [id, reloads])
+
+      useEffect(() => {
+        let live = true
+        setEditionsLoaded(false)
+        fetch(`/readkit/api/illustrated?id=${encodeURIComponent(id)}`)
+          .then(response => {
+            if (!response.ok) throw new Error(`readkit illustrated failed: ${response.status}`)
+            return response.json()
+          })
+          .then(value => {
+            if (!live) return
+            setEditions(Array.isArray(value?.editions) ? value.editions : [])
+          })
+          .catch(() => { /* 插图本列表读取失败时静默，不影响原文阅读 */ })
+          .finally(() => { if (live) setEditionsLoaded(true) })
+        return () => { live = false }
+      }, [id, reloads, chapterRefresh])
+
+      // 切换章节：关闭弹层、清理学习/查词状态，并把当前阅读设置写进新章节的会话。首次挂载从会话恢复。
+      useEffect(() => {
+        if (lastNoRef.current === no) return
+        lastNoRef.current = no
+        askToken.current += 1
+        abortAskController()
+        setAskStreaming(false)
+        setAskOpen(false)
+        setAskMessages([])
+        setAskInput('')
+        setAskError('')
+        setAskStatus('idle')
+        setAskSelection('')
+        lastSelectionRef.current = ''
+        lookupToken.current += 1
+        configToken.current += 1
+        studyToken.current += 1
+        selectionStamp.current = { word: '', at: 0, source: '' }
+        setLookup(null)
+        setStudyConfig(null)
+        setStudyConfigState('idle')
+        setStudyConfigError('')
+        setStudyGenerating(false)
+        setStudyError('')
+        setBookmarkBusy(false)
+        setBookmarkError('')
+        const stored = sessionRef.current
+        stored.readingMode = readingMode
+        stored.studyLevel = studyLevel
+        stored.studyRatio = studyRatio
+        stored.studyResults = {}
+        setStudyResults({})
+        pendingScroll.current = null
+        appliedChapterRef.current = null
+      }, [no])
+
+      useEffect(() => {
+        sessionRef.current.readingMode = readingMode
+      }, [readingMode])
+
+      useEffect(() => {
+        sessionRef.current.studyLevel = studyLevel
+      }, [studyLevel])
+
+      useEffect(() => {
+        sessionRef.current.studyRatio = studyRatio
+      }, [studyRatio])
+
+      useEffect(() => {
+        sessionRef.current.studyResults = studyResults
+      }, [studyResults])
+
+      // 搜索/书签跳转仍按原文定位：有跳转时进入原文模式。
+      useEffect(() => {
+        if (activeJump) setReadingMode('original')
+      }, [activeJump])
+
+      // 章节或译文变化后，当前模式不可用时回退到原文。
+      useEffect(() => {
+        if (!data) return
+        if (readingMode !== safeMode) setReadingMode(safeMode)
+      }, [data, readingMode, safeMode])
+
+      // 进入学习模式时读取模型服务配置（不调用模型），离开后复位。
+      useEffect(() => {
+        if (!isStudy) {
+          configToken.current += 1
+          setStudyConfig(null)
+          setStudyConfigState('idle')
+          setStudyConfigError('')
+          return
+        }
+        if (!chapterReady || studyConfigState !== 'idle') return
+        fetchStudyConfig()
+      }, [isStudy, chapterReady, studyConfigState, no])
+
+      // 章节数据到达后恢复阅读位置：跳转命中优先，其次上次停留比例，否则回到章首。
+      // 用 layout effect 在首次绘制前完成定位，避免用户/测试随后主动滚动时被异步回调覆盖。
+      useLayoutEffect(() => {
+        if (!data || data.error) return
+        const key = `${id}:${no}`
+        if (appliedChapterRef.current === key) return
+        appliedChapterRef.current = key
+        const el = scrollerRef.current
+        if (!el) return
+        if (activeJump && activeJump.length > 0) {
+          const mark = el.querySelector('[data-readkit-hit]')
+          if (mark) {
+            const view = el.getBoundingClientRect()
+            const rect = mark.getBoundingClientRect()
+            const delta = rect.top - view.top
+            el.scrollTop = Math.max(0,
+              el.scrollTop + delta - Math.max(0, el.clientHeight - rect.height) / 2)
+          }
+          return
+        }
+        if (activeJump && activeJump.offset > 0 && text.length > 0) {
+          const max = Math.max(0, el.scrollHeight - el.clientHeight)
+          const ratio = Math.max(0, Math.min(1, activeJump.offset / text.length))
+          el.scrollTop = ratio * max
+          return
+        }
+        const saved = Number(sessionRef.current.scrollRatio)
+        if (Number.isFinite(saved) && saved > 0) {
+          const max = Math.max(0, el.scrollHeight - el.clientHeight)
+          el.scrollTop = saved * max
+        } else {
+          el.scrollTop = 0
+        }
+      }, [data, id, no, activeJump, text])
+
+      // 切换阅读模式/方向/生成结果时保持阅读位置（保持同一滚动偏移，超出新内容时贴底）。
+      useLayoutEffect(() => {
+        if (pendingScroll.current === null) return
+        const target = pendingScroll.current
+        pendingScroll.current = null
+        if (!aliveRef.current) return
+        const el = scrollerRef.current
+        if (!el) return
+        const max = Math.max(0, el.scrollHeight - el.clientHeight)
+        el.scrollTop = Math.min(Math.max(0, target), max)
+      }, [readingMode, studyResults])
+
+      // 记录阅读区选段，供「问问 AI」带入当前选段（点击按钮会清掉浏览器选区）。
+      useEffect(() => {
+        if (typeof document === 'undefined') return undefined
+        const onSelectionChange = () => {
+          try {
+            const selection = typeof window !== 'undefined' && typeof window.getSelection === 'function'
+              ? window.getSelection()
+              : null
+            const scroller = scrollerRef.current
+            if (!selection || !scroller) return
+            if (selection.rangeCount === 0 || selection.isCollapsed) {
+              if (selection.anchorNode && scroller.contains(selection.anchorNode)) lastSelectionRef.current = ''
+              return
+            }
+            if (scroller.contains(selection.anchorNode) && scroller.contains(selection.focusNode)) {
+              const value = String(selection.toString() || '').replace(/\s+/g, ' ').trim()
+              if (value) lastSelectionRef.current = value.slice(0, 4000)
+            }
+          } catch { /* ignore */ }
+        }
+        document.addEventListener('selectionchange', onSelectionChange)
+        return () => document.removeEventListener('selectionchange', onSelectionChange)
+      }, [])
+
+      useEffect(() => {
+        if (!askOpen) return
+        nextFrame(() => {
+          if (!aliveRef.current) return
+          const input = askInputRef.current
+          if (input && typeof input.focus === 'function') {
+            try { input.focus() } catch { /* ignore */ }
+          }
+        })
+      }, [askOpen])
+
+      useEffect(() => {
+        if (!askOpen) return
+        const el = askListRef.current
+        if (el) el.scrollTop = el.scrollHeight
+      }, [askOpen, askMessages, askStreaming])
+
+      // 键盘：Esc 先关弹窗/查词，再退出沉浸；←/→ 翻章（输入或弹窗聚焦时不触发）。
+      useEffect(() => {
+        if (typeof window === 'undefined') return undefined
+        const onKeyDown = (event) => {
+          if (event.defaultPrevented || event.isComposing) return
+          if (event.key === 'Escape') {
+            if (askOpen) {
+              event.preventDefault()
+              event.stopPropagation()
+              closeAsk()
+              return
+            }
+            if (lookup) {
+              event.preventDefault()
+              event.stopPropagation()
+              closeLookup()
+              return
+            }
+            if (immersive) {
+              event.preventDefault()
+              event.stopPropagation()
+              if (typeof onExitImmersive === 'function') onExitImmersive()
+            }
+            return
+          }
+          if (askOpen || lookup) return
+          if (event.metaKey || event.ctrlKey || event.altKey) return
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          const target = event.target
+          const tag = target && typeof target.tagName === 'string' ? target.tagName.toLowerCase() : ''
+          if (tag === 'input' || tag === 'textarea' || tag === 'select' || (target && target.isContentEditable)) return
+          if (typeof document !== 'undefined' && document.querySelector('[data-readkit-ask-popup]')) return
+          if (event.key === 'ArrowLeft') {
+            if (!prevChapter) return
+            event.preventDefault()
+            event.stopPropagation()
+            if (typeof onSwitchChapter === 'function') onSwitchChapter(prevChapter.no)
+          } else {
+            if (!nextChapter) return
+            event.preventDefault()
+            event.stopPropagation()
+            if (typeof onSwitchChapter === 'function') onSwitchChapter(nextChapter.no)
+          }
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [askOpen, lookup, immersive, prevChapter, nextChapter, no])
+
+      // ---------------------------------------------------------- 内容渲染
+      const highlight = activeJump && activeJump.length > 0 && text.length > 0 && effectiveMode === 'original'
         ? (() => {
             const start = Math.max(0, Math.min(text.length, Math.round(Number(activeJump.offset) || 0)))
             const end = Math.min(text.length, start + Math.max(0, Math.round(Number(activeJump.length) || 0)))
             return start < end ? { start, end } : null
           })()
         : null
-      const preChildren = highlight
-        ? [
-            text.slice(0, highlight.start),
-            h('mark', {
-              key: 'hit',
-              'data-readkit-hit': '',
-              style: styles.hit,
-            }, text.slice(highlight.start, highlight.end)),
-            text.slice(highlight.end),
-          ]
-        : [text]
+      const paragraphs = splitParagraphs(text)
 
-      const modeButtons = hasTranslation
-        ? h('div', { 'data-readkit-modes': '', role: 'group', style: styles.modeGroup },
-            [
-              ['original', 'mode.original'],
-              ...(canParallel ? [['parallel', 'mode.parallel']] : []),
-              ['zh', 'mode.zh'],
-            ].map(([value, key]) => h('button', {
-              key: value,
-              type: 'button',
-              'data-readkit-mode': value,
-              'aria-pressed': safeMode === value ? 'true' : 'false',
-              onClick: () => setMode(value),
-              style: { ...styles.modeButton, ...(safeMode === value ? styles.modeButtonActive : {}) },
-            }, t(key))))
-        : null
-
-      const translateButton = showTranslate
-        ? h('button', {
-            type: 'button',
-            'data-readkit-translate': '',
-            disabled: Boolean(aiBusy),
-            'aria-busy': aiBusy === 'translate' ? true : undefined,
-            title: t('translate.title'),
-            onClick: () => openAI('translate'),
-            style: { ...styles.actionButton, ...(aiBusy ? styles.navButtonOff : {}) },
-          }, aiBusy === 'translate' ? t('translate.busy') : t('translate.button'))
-        : null
-
-      const illustrationButton = data && !data.error
-        ? (currentEdition
-            ? h('button', {
-                type: 'button',
-                'data-readkit-open-illustration': '',
-                title: t('illustration.openTitle'),
-                onClick: () => setViewing(currentEdition),
-                style: styles.actionButton,
-              }, t('illustration.open'))
-            : h('button', {
-                type: 'button',
-                'data-readkit-generate-illustration': '',
-                // 列表还没读到时先占位（禁用）；有 ready 版本会随即换成“看插图本”。
-                disabled: Boolean(aiBusy) || !editionsLoaded,
-                'aria-busy': aiBusy === 'illustrate' ? true : undefined,
-                title: t('illustration.generateTitle'),
-                onClick: () => {
-                  if (editionsLoaded) openAI('illustrate')
-                },
-                style: { ...styles.actionButton, ...(aiBusy || !editionsLoaded ? styles.navButtonOff : {}) },
-              }, aiBusy === 'illustrate' ? t('illustration.busy') : t('illustration.generate')))
-        : null
-
-      const studyButton = studyAvailable
-        ? h('button', {
-            type: 'button',
-            'data-readkit-study-open': '',
-            title: t('learning.studyTitle'),
-            onClick: openStudy,
-            style: styles.actionButton,
-          }, t('learning.study'))
-        : null
-
-      const actionRow = !viewing && !studyOpen && (modeButtons || translateButton || illustrationButton || studyButton)
-        ? h('div', { style: styles.actionRow }, modeButtons, translateButton, illustrationButton, studyButton)
-        : null
-
-      const alignWarning = hasTranslation && translation.aligned === false
-        ? h('div', { 'data-readkit-align-warning': '', style: styles.warning }, t('warning.aligned'))
-        : null
-      const staleWarning = hasTranslation && translation.stale === true
-        ? h('div', { 'data-readkit-stale-warning': '', style: styles.warning }, t('warning.stale'))
-        : null
-      const noticeNode = notice && data && !data.error && !viewing
-        ? h('div', { 'data-readkit-generation-notice': '', role: 'status', style: styles.notice },
-            t(notice === 'translate' ? 'translate.notice' : 'illustration.notice'))
-        : null
-
-      const readingContent = safeMode === 'parallel' && canParallel
-        ? h('div', { 'data-readkit-parallel': '' },
-            Array.from({ length: Math.max(sourceBlocks.length, translationBlocks.length) }, (_, index) => h('div', {
-              key: index,
-              'data-readkit-pair': '',
-              style: styles.pair,
-            },
-              h('div', { 'data-readkit-src': '', style: styles.pairCol }, String(sourceBlocks[index] ?? '')),
-              h('div', { 'data-readkit-zh': '', style: styles.pairCol }, String(translationBlocks[index] ?? '')),
-            )))
-        : safeMode === 'zh' && hasTranslation
-          ? h('div', { 'data-readkit-zh-only': '' },
-              translatedTitle
-                ? h('div', { 'data-readkit-zh-title': '', style: styles.zhTitle }, translatedTitle)
+      const opener = data && !data.error
+        ? h('header', { className: 'rk-opener' },
+            h('div', { className: 'rk-opener-meta' },
+              h('span', { className: 'rk-chapter-no' }, fill(t('chapter.label'), { no })),
+              chapterPages
+                ? h('span', { 'data-readkit-chapter-pages': '' },
+                    fill(t('chapter.pages'), { pages: chapterPages }))
                 : null,
-              translationBlocks.map((block, index) => h('div', {
-                key: index,
-                'data-readkit-zh': '',
-                style: styles.block,
-              }, String(block ?? ''))))
-          : h('pre', {
-              'data-readkit-original-text': '',
-              style: styles.text,
-              onDoubleClick: event => handleTextSelection(event, 'dblclick'),
-              onMouseUp: event => handleTextSelection(event, 'mouseup'),
-            }, ...preChildren)
-
-      const endNav = data && !data.error
-        ? h('div', { 'data-readkit-end-nav': '', style: styles.endNav },
-            h('div', { style: styles.endLabel }, t('reader.end')),
-            h('div', { style: styles.endButtons },
-              h('button', {
-                type: 'button',
-                'data-readkit-end-prev': '',
-                'aria-disabled': prevChapter ? undefined : true,
-                title: prevChapter?.title ?? '',
-                onClick: () => {
-                  if (prevChapter) onSwitch(prevChapter.no)
-                },
-                style: { ...styles.navButton, ...(prevChapter ? {} : styles.navButtonOff) },
-              }, t('reader.prev')),
-              h('button', {
-                type: 'button',
-                'data-readkit-end-next': '',
-                'aria-disabled': nextChapter ? undefined : true,
-                title: nextChapter?.title ?? '',
-                onClick: () => {
-                  if (nextChapter) onSwitch(nextChapter.no)
-                },
-                style: { ...styles.navButton, ...(nextChapter ? {} : styles.navButtonOff) },
-              }, t('reader.next')),
+              chapterChars > 0
+                ? h('span', null, fill(t('chapter.words'), { chars: String(chapterChars) }))
+                : null,
+              translationStatus ? h('span', null, translationStatus) : null,
             ),
-            chapterPosition
-              ? h('div', { style: styles.endPosition }, chapterPosition)
-              : null,
+            h('h1', { className: 'rk-opener-title' }, title || bookTitle),
           )
         : null
 
-      // 查词弹层：所有字段都按纯文本渲染，不把模型文本当 HTML。
+      const alignWarning = hasTranslation && translation.aligned === false
+        ? h('div', { 'data-readkit-align-warning': '', className: 'rk-paper-note rk-paper-note-warn', role: 'status' },
+            t('warning.aligned'))
+        : null
+      const staleWarning = hasTranslation && translation.stale === true
+        ? h('div', { 'data-readkit-stale-warning': '', className: 'rk-paper-note rk-paper-note-warn', role: 'status' },
+            t('warning.stale'))
+        : null
+      const translateCta = showTranslate
+        ? h('div', { className: 'rk-cta rk-nonimmersive', 'data-readkit-translate-cta': '' },
+            h('span', { className: 'rk-cta-text' },
+              hasTranslation ? t('translate.staleHint') : t('translate.hint')),
+            h('button', {
+              type: 'button',
+              className: 'rk-btn rk-btn-accent rk-btn-outline',
+              'data-readkit-translate': '',
+              disabled: translateJobRunning,
+              'aria-busy': translateJobRunning ? true : undefined,
+              title: t('translate.title'),
+              onClick: () => {
+                if (translateJobRunning) return
+                if (typeof onStartTranslate === 'function') onStartTranslate(hasTranslation)
+              },
+            }, hasTranslation ? t('translate.retranslate') : t('translate.button')),
+          )
+        : null
+      const bookmarkNotice = bookmarkError
+        ? h('div', { className: 'rk-paper-note rk-paper-note-warn', role: 'alert' }, bookmarkError)
+        : null
+
+      const originalNode = h('div', {
+        'data-readkit-original-text': '',
+        className: 'rk-prose',
+        onDoubleClick: event => handleTextSelection(event, 'dblclick'),
+        onMouseUp: event => handleTextSelection(event, 'mouseup'),
+      }, paragraphs.map((part, index) => {
+        let children
+        if (highlight && highlight.start < part.end && highlight.end > part.start) {
+          const start = Math.max(highlight.start, part.start) - part.start
+          const end = Math.min(highlight.end, part.end) - part.start
+          children = [
+            part.text.slice(0, start),
+            h('mark', { key: 'hit', 'data-readkit-hit': '' }, part.text.slice(start, end)),
+            part.text.slice(end),
+          ]
+        } else {
+          children = [part.text]
+        }
+        return h('p', { key: index }, children)
+      }))
+
+      const parallelNode = h('div', { 'data-readkit-parallel': '', className: 'rk-prose rk-parallel' },
+        Array.from({ length: Math.max(sourceBlocks.length, translationBlocks ? translationBlocks.length : 0) }, (_, index) => h('div', {
+          key: index,
+          'data-readkit-pair': '',
+          className: 'rk-pair',
+        },
+          h('div', { 'data-readkit-src': '', className: 'rk-pair-col' }, String(sourceBlocks[index] ?? '')),
+          h('div', { 'data-readkit-zh': '', className: 'rk-pair-col rk-pair-zh' }, String(translationBlocks?.[index] ?? '')),
+        )))
+
+      const zhNode = h('div', { 'data-readkit-zh-only': '', className: 'rk-prose rk-zh-only' },
+        translatedTitle
+          ? h('h2', { 'data-readkit-zh-title': '', className: 'rk-zh-title' }, translatedTitle)
+          : null,
+        (translationBlocks || []).map((block, index) => h('p', {
+          key: index,
+          'data-readkit-zh': '',
+          className: 'rk-zh-block',
+        }, String(block ?? ''))),
+      )
+
+      let studyNode = null
+      if (isStudy) {
+        const resultStats = activeStudyResult?.stats && typeof activeStudyResult.stats === 'object'
+          ? activeStudyResult.stats
+          : null
+        const resultMode = activeStudyResult?.mode === 'mixed'
+          ? 'mixed'
+          : activeStudyResult?.mode === 'annotate'
+            ? 'annotate'
+            : (studyModeName === 'mixed' ? 'mixed' : 'annotate')
+        const resultDirection = activeStudyResult?.direction === 'en-zh'
+          ? 'en-zh'
+          : activeStudyResult?.direction === 'zh-en'
+            ? 'zh-en'
+            : studyDirection
+        let statsText = ''
+        if (activeStudyResult) {
+          if (!resultStats) {
+            statsText = t('study.stats.none')
+          } else if (resultMode === 'mixed' && resultDirection === 'en-zh') {
+            statsText = fill(t('study.stats.mixedEnZh'), {
+              replacements: resultStats.replacements ?? 0,
+              replacedWords: resultStats.replacedWords ?? 0,
+              totalWords: resultStats.totalWords ?? 0,
+              coverage: resultStats.coverage ?? 0,
+            })
+          } else if (resultMode === 'mixed') {
+            statsText = fill(t('study.stats.mixed'), {
+              replacements: resultStats.replacements ?? 0,
+              replacedZhChars: resultStats.replacedZhChars ?? 0,
+              totalZhChars: resultStats.totalZhChars ?? 0,
+              coverage: resultStats.coverage ?? 0,
+            })
+          } else {
+            statsText = fill(t('study.stats.annotate'), {
+              replacements: resultStats.replacements ?? 0,
+              words: resultStats.words ?? 0,
+              coverage: resultStats.coverage ?? 0,
+            })
+          }
+          if (resultStats && Number(resultStats.fallbackBlocks) > 0) {
+            statsText += ` · ${fill(t('study.stats.fallback'), { fallbackBlocks: Number(resultStats.fallbackBlocks) })}`
+          }
+        }
+        const studyErrorText = studyConfigState === 'error' ? studyConfigError : (studyError || '')
+        let generateTitle = t('study.generate')
+        if (studyGenerating) generateTitle = t('study.generating')
+        else if (studyConfigState === 'loading') generateTitle = t('study.configLoading')
+        else if (studyConfigState === 'error') generateTitle = studyConfigError || t('study.configError')
+        else if (studyConfigState === 'ready' && studyConfig && !studyConfig.llmAvailable) generateTitle = t('study.unavailable')
+        const generateDisabled = !canGenerateStudy
+        const bodyBlocks = activeStudyResult && Array.isArray(activeStudyResult.blocks)
+          ? activeStudyResult.blocks
+          : []
+        studyNode = h('div', { className: 'rk-study', 'data-readkit-study': '' },
+          h('div', { className: 'rk-study-head' },
+            h('span', { className: 'rk-study-title' }, t('study.title')),
+            activeStudyResult && activeStudyResult.title
+              ? h('span', { className: 'rk-study-title' }, String(activeStudyResult.title))
+              : null,
+            h('button', {
+              type: 'button',
+              className: 'rk-btn',
+              'data-readkit-study-close': '',
+              onClick: () => selectReadingMode('original'),
+            }, t('study.close')),
+          ),
+          h('div', { className: 'rk-study-tools' },
+            h('label', { className: 'rk-field' },
+              h('span', { className: 'rk-field-label' }, t('study.level')),
+              h('select', {
+                className: 'rk-select',
+                'data-readkit-study-level': '',
+                'aria-label': t('study.level'),
+                value: studyLevel,
+                onChange: (event) => setStudyLevel(event.target.value),
+              }, STUDY_LEVELS.map(level => h('option', { key: level, value: level },
+                t(`study.level.${level}`))))),
+            h('label', { className: 'rk-field' },
+              h('span', { className: 'rk-field-label' }, t('study.ratio')),
+              h('input', {
+                type: 'range',
+                className: 'rk-range',
+                'data-readkit-study-ratio': '',
+                min: 5,
+                max: 30,
+                step: 1,
+                value: studyRatio,
+                disabled: studyModeName !== 'mixed',
+                'aria-label': t('study.ratio'),
+                title: t('study.ratioHint'),
+                onChange: (event) => setStudyRatio(event.target.value),
+              }),
+              h('span', { className: 'rk-field-label' }, `${studyRatio}%`)),
+            h('button', {
+              type: 'button',
+              className: 'rk-btn rk-btn-accent rk-btn-outline',
+              'data-readkit-study-generate': '',
+              disabled: generateDisabled,
+              'aria-busy': studyGenerating ? true : undefined,
+              title: generateDisabled ? generateTitle : t('study.generate'),
+              onClick: generateStudy,
+            }, studyGenerating ? t('study.generating') : t('study.generate')),
+          ),
+          studyConfigState === 'loading'
+            ? h('div', { 'data-readkit-study-progress': '', className: 'rk-study-meta', role: 'status' },
+                t('study.configLoading'))
+            : null,
+          studyConfigState === 'ready' && studyConfig && !studyConfig.llmAvailable
+            ? h('div', { 'data-readkit-study-unavailable': '', className: 'rk-study-hint rk-paper-note-warn', role: 'status' },
+                t('study.unavailable'))
+            : null,
+          studyGenerating
+            ? h('div', { 'data-readkit-study-progress': '', className: 'rk-study-meta', role: 'status' },
+                t('study.generating'))
+            : null,
+          studyErrorText
+            ? h('div', { 'data-readkit-study-error': '', className: 'rk-paper-note rk-paper-note-warn', role: 'alert' },
+                studyErrorText)
+            : null,
+          activeStudyResult && resultStats && Number(resultStats.fallbackBlocks) > 0
+            ? h('div', { 'data-readkit-study-warning': '', className: 'rk-study-hint', role: 'status' },
+                fill(t('study.warningFallback'), { count: Number(resultStats.fallbackBlocks) }))
+            : null,
+          activeStudyResult
+            ? h('div', { 'data-readkit-study-stats': '', className: 'rk-study-meta' }, statsText)
+            : null,
+          !activeStudyResult && !studyGenerating
+            ? h('div', { 'data-readkit-study-empty': '', className: 'rk-study-hint' }, t('study.empty'))
+            : null,
+          activeStudyResult
+            ? h('div', { 'data-readkit-study-body': '', className: 'rk-study-body rk-prose' },
+                bodyBlocks.map((block, blockIndex) => {
+                  const tokens = parseMarkedText(block)
+                  const plainBlock = plainTextOfTokens(tokens)
+                  return h('p', { key: blockIndex },
+                    tokens.map((token, tokenIndex) => (
+                      token.type === 'mark'
+                        ? h('button', {
+                            key: tokenIndex,
+                            type: 'button',
+                            className: 'rk-mark',
+                            'data-readkit-study-mark': '',
+                            'data-word': token.visible,
+                            'data-hint': token.hint,
+                            title: token.hint,
+                            'aria-label': `${token.visible} — ${token.hint}`,
+                            onClick: () => {
+                              if (resultMode === 'mixed' && resultDirection === 'en-zh') {
+                                triggerLookup(token.hint, {
+                                  force: true,
+                                  gloss: token.visible,
+                                  sentence: plainBlock,
+                                })
+                              } else {
+                                triggerLookup(token.visible, {
+                                  force: true,
+                                  gloss: token.hint,
+                                  sentence: plainBlock,
+                                })
+                              }
+                            },
+                          }, token.visible)
+                        : h('span', { key: tokenIndex }, token.text)
+                    )))
+                }))
+            : null,
+        )
+      }
+
+      let contentNode = null
+      if (!data) {
+        contentNode = h('div', { className: 'rk-reader-empty' }, t('reader.loading'))
+      } else if (data.error) {
+        contentNode = h('div', { className: 'rk-reader-empty' },
+          h('div', { role: 'alert' }, `${t('error')}: ${data.error}`),
+          h('button', {
+            type: 'button',
+            className: 'rk-btn rk-btn-accent rk-btn-outline',
+            style: { marginTop: 10 },
+            onClick: refresh,
+          }, t('common.retry')))
+      } else if (effectiveMode === 'parallel' && canParallel) {
+        contentNode = parallelNode
+      } else if (effectiveMode === 'zh' && hasTranslation) {
+        contentNode = zhNode
+      } else if (isStudy) {
+        contentNode = studyNode
+      } else {
+        contentNode = originalNode
+      }
+
+      const endNav = data && !data.error
+        ? h('div', { 'data-readkit-end-nav': '', className: 'rk-endnav' },
+            h('div', { className: 'rk-end-label' }, t('reader.end')),
+            h('div', { className: 'rk-end-buttons' },
+              h('button', {
+                type: 'button',
+                'data-readkit-end-prev': '',
+                disabled: !prevChapter,
+                'aria-disabled': prevChapter ? undefined : 'true',
+                title: prevChapter?.title || t('reader.prev'),
+                onClick: () => { if (prevChapter && typeof onSwitchChapter === 'function') onSwitchChapter(prevChapter.no) },
+                className: 'rk-btn rk-btn-outline',
+              }, h(Icon, { name: 'chevronLeft' }), t('reader.prev')),
+              h('button', {
+                type: 'button',
+                'data-readkit-end-next': '',
+                disabled: !nextChapter,
+                'aria-disabled': nextChapter ? undefined : 'true',
+                title: nextChapter?.title || t('reader.next'),
+                onClick: () => { if (nextChapter && typeof onSwitchChapter === 'function') onSwitchChapter(nextChapter.no) },
+                className: 'rk-btn rk-btn-outline',
+              }, t('reader.next'), h(Icon, { name: 'chevronRight' })),
+            ),
+            chapterPosition ? h('div', { className: 'rk-end-pos' }, chapterPosition) : null,
+          )
+        : null
+
+      // ---------------------------------------------------------- 顶栏 / 模式 rail / 动作区
+      const topBar = h('div', { className: 'rk-bar rk-reader-bar' },
+        h(BackButton, {
+          label: t('reader.back'),
+          title: t('reader.backTitle'),
+          onClick: onBack,
+          'data-readkit-back': '',
+        }),
+        h('div', { className: 'rk-bar-context' },
+          h('span', { className: 'rk-bar-title', title: title || bookTitle }, title || bookTitle),
+          chapterPosition ? h('span', { className: 'rk-bar-meta' }, chapterPosition) : null,
+        ),
+        h('button', {
+          type: 'button',
+          className: 'rk-btn rk-iconbtn',
+          'data-readkit-prev': '',
+          disabled: !prevChapter,
+          'aria-disabled': prevChapter ? undefined : 'true',
+          title: prevChapter?.title || t('reader.prev'),
+          'aria-label': prevChapter?.title || t('reader.prev'),
+          onClick: () => { if (prevChapter && typeof onSwitchChapter === 'function') onSwitchChapter(prevChapter.no) },
+        }, h(Icon, { name: 'chevronLeft' })),
+        h('button', {
+          type: 'button',
+          className: 'rk-btn rk-iconbtn',
+          'data-readkit-next': '',
+          disabled: !nextChapter,
+          'aria-disabled': nextChapter ? undefined : 'true',
+          title: nextChapter?.title || t('reader.next'),
+          'aria-label': nextChapter?.title || t('reader.next'),
+          onClick: () => { if (nextChapter && typeof onSwitchChapter === 'function') onSwitchChapter(nextChapter.no) },
+        }, h(Icon, { name: 'chevronRight' })),
+        effectiveMode === 'original' && data && !data.error
+          ? h('button', {
+              type: 'button',
+              className: 'rk-btn rk-nonimmersive',
+              'data-readkit-bookmark-toggle': '',
+              'aria-pressed': bookmarked ? 'true' : 'false',
+              'aria-busy': bookmarkBusy ? true : undefined,
+              disabled: bookmarkBusy,
+              title: bookmarked ? t('bookmark.removeTitle') : t('bookmark.addTitle'),
+              'aria-label': bookmarked ? t('bookmark.removeTitle') : t('bookmark.addTitle'),
+              onClick: toggleBookmark,
+            }, h(Icon, { name: bookmarked ? 'bookmarkFilled' : 'bookmark' }),
+              h('span', { className: 'rk-btn-label' }, bookmarked ? t('bookmark.remove') : t('bookmark.add')))
+          : null,
+        h('button', {
+          type: 'button',
+          className: 'rk-btn rk-immersive',
+          'data-readkit-immersive': '',
+          'aria-pressed': immersive ? 'true' : 'false',
+          disabled: !canImmersive,
+          title: canImmersive
+            ? (immersive ? t('immersive.exit') : t('immersive.enter'))
+            : t('immersive.unavailable'),
+          'aria-label': canImmersive
+            ? (immersive ? t('immersive.exit') : t('immersive.enter'))
+            : t('immersive.unavailable'),
+          onClick: () => {
+            if (!canImmersive) return
+            if (typeof onToggleImmersive === 'function') onToggleImmersive()
+          },
+        }, h(Icon, { name: immersive ? 'collapse' : 'expand' }),
+          h('span', { className: 'rk-btn-label rk-immersive-label' },
+            immersive ? t('immersive.exit') : t('immersive.enter'))),
+      )
+
+      const railItems = [
+        ['original', 'mode.original'],
+        ['parallel', 'mode.parallel'],
+        ['zh', 'mode.zh'],
+        ['mixed-zh-en', 'mode.mixedZhEn'],
+        ['mixed-en-zh', 'mode.mixedEnZh'],
+        ['annotate', 'mode.annotate'],
+      ]
+      const modeRail = h('div', {
+        className: 'rk-rail',
+        'data-readkit-modes': '',
+        role: 'group',
+        'aria-label': t('mode.group'),
+      }, railItems.map(([value, labelKey]) => {
+        const label = t(labelKey)
+        const isAvailable = Boolean(available[value])
+        const reason = modeReasons[value] || ''
+        const attrs = {
+          key: value,
+          type: 'button',
+          className: 'rk-mode',
+          'data-readkit-reading-mode': value,
+          'aria-pressed': safeMode === value ? 'true' : 'false',
+          disabled: !isAvailable,
+          title: isAvailable ? label : (reason || label),
+          onClick: () => selectReadingMode(value),
+        }
+        if (!isAvailable) attrs['aria-label'] = `${label} · ${reason || t('mode.whyError')}`
+        if (value === 'original' || value === 'parallel' || value === 'zh') attrs['data-readkit-mode'] = value
+        if (value === 'mixed-zh-en') attrs['data-readkit-study-direction'] = 'zh-en'
+        if (value === 'mixed-en-zh') attrs['data-readkit-study-direction'] = 'en-zh'
+        if (value === 'annotate') attrs['data-readkit-study-mode'] = 'annotate'
+        return h('button', attrs, label)
+      }))
+
+      const illustrationAction = data && !data.error
+        ? (currentEdition
+            ? h('button', {
+                type: 'button',
+                className: 'rk-btn rk-btn-outline',
+                'data-readkit-open-illustration': '',
+                title: t('illustration.openTitle'),
+                onClick: () => {
+                  if (typeof onOpenIllustration === 'function') onOpenIllustration(currentEdition)
+                },
+              }, h(Icon, { name: 'image' }), t('illustration.open'))
+            : h('button', {
+                type: 'button',
+                className: 'rk-btn rk-btn-outline',
+                'data-readkit-generate-illustration': '',
+                // 列表还没读到时先占位（禁用）；有 ready 版本会随即换成“看插图本”。
+                disabled: !editionsLoaded || illustrateJobRunning,
+                'aria-busy': illustrateJobRunning ? true : undefined,
+                title: editionsLoaded ? t('illustration.generateTitle') : t('illustration.loading'),
+                onClick: () => {
+                  if (!editionsLoaded || illustrateJobRunning) return
+                  if (typeof onStartIllustrate === 'function') onStartIllustrate()
+                },
+              }, h(Icon, { name: 'image' }),
+                illustrateJobRunning ? t('illustration.generate') : t('illustration.generate')))
+        : null
+
+      const actionStrip = h('div', { className: 'rk-actions' },
+        h('button', {
+          type: 'button',
+          ref: askButtonRef,
+          className: 'rk-btn rk-btn-accent rk-btn-outline',
+          'data-readkit-ask': '',
+          disabled: !chapterReady,
+          title: !chapterReady ? t('reader.loading') : t('ask.title'),
+          onClick: openAsk,
+        }, h(Icon, { name: 'ask' }), t('ask.button')),
+        illustrationAction,
+        h('span', { className: 'rk-actions-spacer' }),
+        h('button', {
+          type: 'button',
+          className: 'rk-btn rk-nonimmersive',
+          'data-readkit-refresh': '',
+          title: t('refresh.title'),
+          onClick: refresh,
+        }, h(Icon, { name: 'refresh' }), t('refresh.button')),
+      )
+
       const lookupNode = lookup
         ? h('div', {
             'data-readkit-lookup': '',
             role: 'dialog',
             'aria-label': t('lookup.title'),
-            style: styles.lookup,
+            className: 'rk-lookup',
           },
-            h('div', { style: styles.lookupHead },
-              h('strong', { 'data-readkit-lookup-word': '', style: styles.lookupWord },
+            h('div', { className: 'rk-lookup-head' },
+              h('strong', { 'data-readkit-lookup-word': '', className: 'rk-lookup-word' },
                 lookup.entry?.word || lookup.word || ''),
               h('button', {
                 type: 'button',
@@ -2582,52 +3923,47 @@ window.__ModuleLoader__.load({
                 title: t('lookup.close'),
                 'aria-label': t('lookup.close'),
                 onClick: closeLookup,
-                style: styles.lookupClose,
-              }, '×'),
+                className: 'rk-lookup-close',
+              }, h(Icon, { name: 'close' })),
             ),
             lookup.status === 'ready'
               ? h('div', null,
-                  h('div', { style: styles.lookupRow },
-                    h('span', { 'data-readkit-lookup-phonetic': '', style: styles.lookupPhonetic },
-                      lookup.entry?.phonetic ?? ''),
-                    h('span', { 'data-readkit-lookup-pos': '', style: styles.lookupPos },
-                      lookup.entry?.pos ?? ''),
+                  h('div', { className: 'rk-lookup-row' },
+                    h('span', { 'data-readkit-lookup-phonetic': '' }, lookup.entry?.phonetic ?? ''),
+                    h('span', { 'data-readkit-lookup-pos': '' }, lookup.entry?.pos ?? ''),
                   ),
-                  h('div', { 'data-readkit-lookup-meaning': '', style: styles.lookupMeaning },
+                  h('div', { 'data-readkit-lookup-meaning': '', className: 'rk-lookup-meaning' },
                     lookup.entry?.meaning_zh ?? ''),
-                  h('div', { style: styles.lookupLabel }, t('lookup.example')),
-                  h('div', { 'data-readkit-lookup-example': '', style: styles.lookupExample },
+                  h('div', { className: 'rk-lookup-label' }, t('lookup.example')),
+                  h('div', { 'data-readkit-lookup-example': '', className: 'rk-lookup-example' },
                     lookup.entry?.example_en ?? ''),
-                  h('div', { 'data-readkit-lookup-example-zh': '', style: styles.lookupExampleZh },
+                  h('div', { 'data-readkit-lookup-example-zh': '', className: 'rk-lookup-example-zh' },
                     lookup.entry?.example_zh ?? ''),
                   lookup.entry?.mnemonic
-                    ? h('div', { style: styles.lookupLabel }, t('lookup.mnemonic'))
+                    ? h('div', { className: 'rk-lookup-label' }, t('lookup.mnemonic'))
                     : null,
                   lookup.entry?.mnemonic
-                    ? h('div', { 'data-readkit-lookup-mnemonic': '', style: styles.lookupMnemonic },
+                    ? h('div', { 'data-readkit-lookup-mnemonic': '', className: 'rk-lookup-mnemonic' },
                         lookup.entry.mnemonic)
                     : null,
                   lookup.saveError
-                    ? h('div', { 'data-readkit-lookup-error': '', role: 'alert', style: styles.error },
+                    ? h('div', { 'data-readkit-lookup-error': '', role: 'alert', className: 'rk-error' },
                         lookup.saveError)
                     : null,
-                  h('div', { style: styles.lookupActions },
+                  h('div', { className: 'rk-lookup-actions' },
                     h('button', {
                       type: 'button',
                       'data-readkit-lookup-speak': '',
                       onClick: () => { speakWord(lookup.entry?.word || lookup.word) },
-                      style: styles.navButton,
-                    }, t('lookup.speak')),
+                      className: 'rk-btn rk-btn-outline',
+                    }, h(Icon, { name: 'speak' }), t('lookup.speak')),
                     h('button', {
                       type: 'button',
                       'data-readkit-lookup-save': '',
                       disabled: Boolean(lookup.saved) || Boolean(lookup.saving),
                       'aria-busy': lookup.saving ? true : undefined,
                       onClick: saveLookup,
-                      style: {
-                        ...styles.actionButton,
-                        ...((lookup.saved || lookup.saving) ? styles.navButtonOff : {}),
-                      },
+                      className: 'rk-btn rk-btn-accent rk-btn-outline',
                     }, lookup.saved
                       ? t('lookup.saved')
                       : lookup.saving
@@ -2637,362 +3973,571 @@ window.__ModuleLoader__.load({
                 )
               : null,
             lookup.status === 'loading'
-              ? h('div', { 'data-readkit-lookup-loading': '', role: 'status', style: styles.lookupLoading },
+              ? h('div', { 'data-readkit-lookup-loading': '', role: 'status', className: 'rk-lookup-loading' },
                   t('lookup.loading'))
               : null,
             lookup.status === 'error'
-              ? h('div', { 'data-readkit-lookup-error': '', role: 'alert', style: styles.error },
+              ? h('div', { 'data-readkit-lookup-error': '', role: 'alert', className: 'rk-error' },
                   lookup.error || t('lookup.failed'))
               : null,
           )
         : null
 
-      // 学习阅读视图：body 中是结果 blocks 对应的 <p>，每个标记都是可点击查词的按钮。
-      const studyNode = studyOpen
-        ? (() => {
-            const resultStats = studyResult?.stats && typeof studyResult.stats === 'object'
-              ? studyResult.stats
-              : null
-            const resultMode = studyResult?.mode === 'mixed' ? 'mixed' : 'annotate'
-            const resultDirection = resultMode === 'mixed' && studyResult?.direction === 'en-zh'
-              ? 'en-zh'
-              : 'zh-en'
-            let statsText = ''
-            if (studyResult) {
-              if (!resultStats) {
-                statsText = t('study.stats.none')
-              } else if (resultMode === 'mixed' && resultDirection === 'en-zh') {
-                statsText = fill(t('study.stats.mixedEnZh'), {
-                  replacements: resultStats.replacements ?? 0,
-                  replacedWords: resultStats.replacedWords ?? 0,
-                  totalWords: resultStats.totalWords ?? 0,
-                  coverage: resultStats.coverage ?? 0,
-                })
-              } else if (resultMode === 'mixed') {
-                statsText = fill(t('study.stats.mixed'), {
-                  replacements: resultStats.replacements ?? 0,
-                  replacedZhChars: resultStats.replacedZhChars ?? 0,
-                  totalZhChars: resultStats.totalZhChars ?? 0,
-                  coverage: resultStats.coverage ?? 0,
-                })
-              } else {
-                statsText = fill(t('study.stats.annotate'), {
-                  replacements: resultStats.replacements ?? 0,
-                  words: resultStats.words ?? 0,
-                  coverage: resultStats.coverage ?? 0,
-                })
-              }
-              if (resultStats && Number(resultStats.fallbackBlocks) > 0) {
-                statsText += ` · ${fill(t('study.stats.fallback'), { fallbackBlocks: Number(resultStats.fallbackBlocks) })}`
-              }
-            }
-            const studyErrorText = studyConfigState === 'error'
-              ? studyConfigError
-              : (studyError || '')
-            const studyModeButtons = []
-            if (canAnnotateStudy) {
-              studyModeButtons.push(h('button', {
-                key: 'annotate',
-                type: 'button',
-                'data-readkit-study-mode': 'annotate',
-                'aria-pressed': studyMode === 'annotate' ? 'true' : 'false',
-                onClick: () => setStudyMode('annotate'),
-                style: {
-                  ...styles.modeButton,
-                  ...(studyMode === 'annotate' ? styles.modeButtonActive : {}),
-                },
-              }, t('study.mode.annotate')))
-            }
-            if (canMixedStudy) {
-              studyModeButtons.push(h('button', {
-                key: 'mixed',
-                type: 'button',
-                'data-readkit-study-mode': 'mixed',
-                'aria-pressed': studyMode === 'mixed' ? 'true' : 'false',
-                onClick: () => setStudyMode('mixed'),
-                style: {
-                  ...styles.modeButton,
-                  ...(studyMode === 'mixed' ? styles.modeButtonActive : {}),
-                },
-              }, t('study.mode.mixed')))
-            }
-            const studyDirectionButtons = []
-            if (studyMode === 'mixed') {
-              if (canMixedZhEn) {
-                studyDirectionButtons.push(h('button', {
-                  key: 'zh-en',
-                  type: 'button',
-                  'data-readkit-study-direction': 'zh-en',
-                  'aria-pressed': studyDirection === 'zh-en' ? 'true' : 'false',
-                  title: t('study.direction.zhEnTitle'),
-                  onClick: () => setStudyDirection('zh-en'),
-                  style: {
-                    ...styles.modeButton,
-                    ...(studyDirection === 'zh-en' ? styles.modeButtonActive : {}),
-                  },
-                }, t('study.direction.zhEn')))
-              }
-              if (canMixedEnZh) {
-                studyDirectionButtons.push(h('button', {
-                  key: 'en-zh',
-                  type: 'button',
-                  'data-readkit-study-direction': 'en-zh',
-                  'aria-pressed': studyDirection === 'en-zh' ? 'true' : 'false',
-                  title: t('study.direction.enZhTitle'),
-                  onClick: () => setStudyDirection('en-zh'),
-                  style: {
-                    ...styles.modeButton,
-                    ...(studyDirection === 'en-zh' ? styles.modeButtonActive : {}),
-                  },
-                }, t('study.direction.enZh')))
-              }
-            }
-            const studyDirectionGroup = studyMode === 'mixed' && studyDirectionButtons.length > 0
-              ? h('div', {
-                  role: 'group',
-                  'aria-label': t('study.directionLabel'),
-                  'data-readkit-study-directions': '',
-                  style: styles.modeGroup,
-                }, studyDirectionButtons)
-              : null
-            return h('div', { 'data-readkit-study': '', style: styles.studyView },
-              h('div', { style: styles.studyBar },
-                h('button', {
-                  type: 'button',
-                  'data-readkit-study-close': '',
-                  onClick: closeStudy,
-                  style: styles.navButton,
-                }, t('study.close')),
-                h('strong', { style: styles.studyTitle }, t('study.title')),
-                studyResult?.title
-                  ? h('span', { style: styles.meta }, String(studyResult.title))
-                  : null,
-              ),
-              h('div', { style: styles.studyControls },
-                h('div', { role: 'group', 'aria-label': t('study.modeLabel'), style: styles.modeGroup },
-                  studyModeButtons),
-                studyDirectionGroup,
-                h('label', { style: styles.studyField },
-                  h('span', { style: styles.meta }, t('study.level')),
-                  h('select', {
-                    'data-readkit-study-level': '',
-                    'aria-label': t('study.level'),
-                    value: studyLevel,
-                    onChange: event => setStudyLevel(event.target.value),
-                    style: styles.select,
-                  }, STUDY_LEVELS.map(level => h('option', { key: level, value: level },
-                    t(`study.level.${level}`))))),
-                h('label', { style: styles.studyField },
-                  h('span', { style: styles.meta }, t('study.ratio')),
-                  h('input', {
-                    'data-readkit-study-ratio': '',
-                    type: 'number',
-                    min: 5,
-                    max: 30,
-                    step: 1,
-                    value: studyRatio,
-                    disabled: studyMode !== 'mixed',
-                    'aria-label': t('study.ratio'),
-                    title: t('study.ratioHint'),
-                    onChange: event => setStudyRatio(event.target.value),
-                    style: {
-                      ...styles.numberInput,
-                      ...(studyMode !== 'mixed' ? styles.inputOff : {}),
-                    },
-                  })),
-                h('button', {
-                  type: 'button',
-                  'data-readkit-study-generate': '',
-                  disabled: !canGenerateStudy,
-                  'aria-busy': studyGenerating ? true : undefined,
-                  onClick: generateStudy,
-                  style: {
-                    ...styles.studyGenerate,
-                    ...(!canGenerateStudy ? styles.navButtonOff : {}),
-                  },
-                }, studyGenerating ? t('study.generating') : t('study.generate')),
-              ),
-              studyConfigState === 'loading'
-                ? h('div', { 'data-readkit-study-progress': '', role: 'status', style: styles.status },
-                    t('study.configLoading'))
-                : null,
-              studyConfigState === 'ready' && studyConfig && !studyConfig.llmAvailable
-                ? h('div', { 'data-readkit-study-unavailable': '', role: 'status', style: styles.warning },
-                    t('study.unavailable'))
-                : null,
-              studyGenerating
-                ? h('div', { 'data-readkit-study-progress': '', role: 'status', style: styles.status },
-                    t('study.generating'))
-                : null,
-              studyErrorText
-                ? h('div', { 'data-readkit-study-error': '', role: 'alert', style: styles.error },
-                    studyErrorText)
-                : null,
-              studyResult && resultStats && Number(resultStats.fallbackBlocks) > 0
-                ? h('div', { 'data-readkit-study-warning': '', role: 'status', style: styles.warning },
-                    fill(t('study.warningFallback'), { count: Number(resultStats.fallbackBlocks) }))
-                : null,
-              studyResult
-                ? h('div', { 'data-readkit-study-stats': '', style: styles.status }, statsText)
-                : null,
-              !studyResult && !studyGenerating
-                ? h('div', { 'data-readkit-study-empty': '', style: styles.note }, t('study.empty'))
-                : null,
-              studyResult
-                ? h('div', { 'data-readkit-study-body': '', style: styles.studyBody },
-                    (Array.isArray(studyResult.blocks) ? studyResult.blocks : []).map((block, blockIndex) => {
-                      const tokens = parseMarkedText(block)
-                      const plainBlock = plainTextOfTokens(tokens)
-                      return h('p', { key: blockIndex, style: styles.studyBlock },
-                        tokens.map((token, tokenIndex) => (
-                          token.type === 'mark'
-                            ? h('button', {
-                                key: tokenIndex,
-                                type: 'button',
-                                'data-readkit-study-mark': '',
-                                'data-word': token.visible,
-                                'data-hint': token.hint,
-                                title: token.hint,
-                                onClick: () => {
-                                  if (resultMode === 'mixed' && resultDirection === 'en-zh') {
-                                    triggerLookup(token.hint, {
-                                      force: true,
-                                      gloss: token.visible,
-                                      sentence: plainBlock,
-                                    })
-                                  } else {
-                                    triggerLookup(token.visible, {
-                                      force: true,
-                                      gloss: token.hint,
-                                      sentence: plainBlock,
-                                    })
-                                  }
-                                },
-                                style: styles.studyMark,
-                              }, token.visible)
-                            : h('span', { key: tokenIndex }, token.text)
-                        )))
-                    }))
-                : null,
-            )
-          })()
+      const askSheetNode = askOpen
+        ? h(AskSheet, {
+            t,
+            messages: askMessages,
+            input: askInput,
+            streaming: askStreaming,
+            status: askStatus,
+            error: askError,
+            selectionHint: Boolean(askSelection),
+            inputRef: askInputRef,
+            listRef: askListRef,
+            onInput: setAskInput,
+            onSend: submitAsk,
+            onStop: stopAsk,
+            onRetry: retryAsk,
+            onClear: clearAsk,
+            onClose: closeAsk,
+          })
         : null
 
-      return h('div', { style: styles.root, ref: readerRef },
+      return h('div', { className: 'rk-view rk-reader' },
+        topBar,
+        modeRail,
+        translateJob
+          ? h(JobStrip, {
+              t,
+              type: 'translate',
+              job: translateJob,
+              onCancel: onCancelJob,
+              onDismiss: onDismissJob,
+              onRetry: onRetryJob,
+            })
+          : null,
+        illustrateJob
+          ? h(JobStrip, {
+              t,
+              type: 'illustrate',
+              job: illustrateJob,
+              onCancel: onCancelJob,
+              onDismiss: onDismissJob,
+              onRetry: onRetryJob,
+            })
+          : null,
         h('div', {
-          style: {
-            ...styles.bar, borderBottom: 'none', paddingBottom: 4,
-            position: 'sticky', top: 0, zIndex: 2,
-            background: 'var(--dsw-alias-bg-base, #fff)',
-          },
+          className: 'rk-scroll rk-paper',
+          ref: scrollerRef,
+          onScroll: handleScroll,
+          'data-readkit-scroll': '',
         },
-          h(Row, { onClick: onBack, extraStyle: styles.back }, h('span', null, t('reader.back'))),
-          h('span', {
-            title,
-            style: { ...styles.title, color: 'var(--dsw-alias-label-secondary, #555)' },
-          }, title),
-          chapterPages
-            ? h('span', {
-                'data-readkit-chapter-pages': '',
-                style: styles.meta,
-              }, fill(t('chapter.pages'), { pages: chapterPages }))
-            : null,
-          safeMode === 'original' && !viewing && !studyOpen
-            ? h('button', {
-                type: 'button',
-                'data-readkit-bookmark-toggle': '',
-                'aria-pressed': bookmarked ? 'true' : 'false',
-                'aria-busy': bookmarkBusy ? true : undefined,
-                title: bookmarked ? t('bookmark.removeTitle') : t('bookmark.addTitle'),
-                onClick: toggleBookmark,
-                style: { ...styles.navButton, ...(bookmarkBusy ? styles.navButtonOff : {}) },
-              }, bookmarked ? t('bookmark.remove') : t('bookmark.add'))
-            : null,
-          h('button', {
-            type: 'button',
-            disabled: Boolean(aiBusy),
-            'aria-busy': aiBusy === 'ask' ? true : undefined,
-            title: t('ask.title'),
-            onClick: () => openAI('ask'),
-            style: { ...styles.ask, ...(aiBusy ? styles.askBusy : {}) },
-          }, aiBusy === 'ask' ? t('ask.busy') : t('ask.button')),
-          h('button', {
-            type: 'button',
-            'data-readkit-refresh': '',
-            title: t('refresh.title'),
-            onClick: refresh,
-            style: styles.navButton,
-          }, t('refresh.button')),
+          h('div', { className: 'rk-page' },
+            opener,
+            alignWarning,
+            staleWarning,
+            bookmarkNotice,
+            translateCta,
+            contentNode,
+            endNav,
+          ),
         ),
-        actionRow,
-        alignWarning,
-        staleWarning,
-        noticeNode,
-        viewing ? null : h('div', { style: styles.navRow },
-          h('button', {
-            type: 'button',
-            'data-readkit-prev': '',
-            'aria-disabled': prevChapter ? undefined : true,
-            title: prevChapter?.title ?? '',
-            onClick: () => {
-              if (prevChapter) onSwitch(prevChapter.no)
-            },
-            style: { ...styles.navButton, ...(prevChapter ? {} : styles.navButtonOff) },
-          }, t('reader.prev')),
-          h('span', { style: styles.navPosition }, chapterPosition ?? ''),
-          h('button', {
-            type: 'button',
-            'data-readkit-next': '',
-            'aria-disabled': nextChapter ? undefined : true,
-            title: nextChapter?.title ?? '',
-            onClick: () => {
-              if (nextChapter) onSwitch(nextChapter.no)
-            },
-            style: { ...styles.navButton, ...(nextChapter ? {} : styles.navButtonOff) },
-          }, t('reader.next')),
-        ),
-        askError ? h('div', { style: styles.error, role: 'alert' }, askError) : null,
-        bookmarkError ? h('div', { style: styles.error, role: 'alert' }, bookmarkError) : null,
-        h('div', { style: viewing ? styles.viewer : styles.body, ref: bodyRef },
-          viewing
-            ? h('div', { style: styles.viewerBar },
-                h('button', {
-                  type: 'button',
-                  'data-readkit-illustration-back': '',
-                  onClick: () => setViewing(null),
-                  style: styles.navButton,
-                }, t('illustration.back')),
-                h('span', {
-                  title: viewing.title ?? '',
-                  style: styles.viewerTitle,
-                }, viewing.title ?? t('illustration.frameTitle')),
-                h('a', {
-                  'data-readkit-illustration-newtab': '',
-                  href: viewing.url,
-                  target: '_blank',
-                  rel: 'noopener noreferrer',
-                  style: styles.newTabLink,
-                }, t('illustration.newtab')),
-              )
-            : null,
-          viewing
-            ? h('iframe', {
-                'data-readkit-illustration-frame': '',
-                src: viewing.url,
-                sandbox: '',
-                title: viewing.title || t('illustration.frameTitle'),
-                referrerPolicy: 'no-referrer',
-                style: styles.frame,
-              })
-            : data === null
-              ? h('div', { style: styles.note }, t('reader.loading'))
-              : data.error
-                ? h('div', { style: styles.error }, `${t('error')}: ${data.error}`)
-                : studyOpen
-                  ? studyNode
-                  : h('div', null, readingContent, endNav),
-        ),
+        actionStrip,
         lookupNode,
+        askSheetNode,
+      )
+    }
+
+    /** 顶层单面板：视图栈 + 面板内任务的轮询与沉浸阅读状态。 */
+    function ReadkitPanel({ t, sidebarRight }) {
+      const [frames, setFrames] = useState(() => [{ view: 'shelf' }])
+      const current = frames[frames.length - 1]
+      const [chapterRefresh, setChapterRefresh] = useState(0)
+      const [jobs, setJobs] = useState({ translate: null, illustrate: null })
+      const [immersive, setImmersive] = useState(false)
+      const framesRef = useRef(frames)
+      const jobsRef = useRef(jobs)
+      const viewRef = useRef(current)
+      const sessionsRef = useRef(new Map())
+      const lastNoByBook = useRef({})
+      const timersRef = useRef({ translate: null, illustrate: null })
+      const jobTokensRef = useRef({ translate: 0, illustrate: 0 })
+      const aliveRef = useRef(true)
+      const immersiveRef = useRef(immersive)
+      const prevViewRef = useRef(current.view)
+      framesRef.current = frames
+      jobsRef.current = jobs
+      viewRef.current = current
+      immersiveRef.current = immersive
+
+      // ---------------------------------------------------------- 导航
+      function pushFrame(frame) {
+        setFrames(previous => [...previous, frame])
+      }
+
+      function goBack() {
+        setFrames(previous => (previous.length > 1 ? previous.slice(0, -1) : previous))
+      }
+
+      function openBook(bookId) {
+        pushFrame({ view: 'book', bookId })
+      }
+
+      function openChapter(bookId, no, jump) {
+        lastNoByBook.current[bookId] = no
+        pushFrame({ view: 'reader', bookId, no, jump: jump || null })
+      }
+
+      function switchChapter(no) {
+        if (!current || current.view !== 'reader') return
+        lastNoByBook.current[current.bookId] = no
+        setFrames(previous => {
+          const next = previous.slice()
+          const top = next[next.length - 1]
+          if (!top || top.view !== 'reader') return previous
+          next[next.length - 1] = { ...top, no, jump: null }
+          return next
+        })
+      }
+
+      function openIllustration(edition) {
+        if (!current || current.view !== 'reader') return
+        pushFrame({
+          view: 'illustration',
+          bookId: current.bookId,
+          no: current.no,
+          edition,
+        })
+      }
+
+      function readerSession(bookId, no) {
+        const key = `${bookId}:${no}`
+        let value = sessionsRef.current.get(key)
+        if (!value) {
+          value = {}
+          sessionsRef.current.set(key, value)
+        }
+        return value
+      }
+
+      // ---------------------------------------------------------- 沉浸阅读
+      const canImmersive = Boolean(sidebarRight
+        && typeof sidebarRight.enterFullscreen === 'function'
+        && typeof sidebarRight.exitFullscreen === 'function')
+      const readFullscreen = useCallback(() => {
+        try {
+          if (sidebarRight && typeof sidebarRight.isFullscreen === 'function') {
+            const value = sidebarRight.isFullscreen()
+            if (typeof value === 'boolean') return value
+          }
+        } catch { /* ignore */ }
+        return undefined
+      }, [sidebarRight])
+      const syncImmersive = useCallback((fallback) => {
+        const value = readFullscreen()
+        if (typeof value === 'boolean') {
+          immersiveRef.current = value
+          setImmersive(value)
+        } else if (typeof fallback === 'boolean') {
+          immersiveRef.current = fallback
+          setImmersive(fallback)
+        }
+      }, [readFullscreen])
+
+      useEffect(() => {
+        aliveRef.current = true
+        return () => {
+          aliveRef.current = false
+          stopPolling('translate')
+          stopPolling('illustrate')
+          jobTokensRef.current.translate += 1
+          jobTokensRef.current.illustrate += 1
+        }
+      }, [])
+
+      useEffect(() => {
+        syncImmersive()
+        if (typeof window === 'undefined') return undefined
+        const onResize = () => syncImmersive()
+        window.addEventListener('resize', onResize)
+        return () => window.removeEventListener('resize', onResize)
+      }, [syncImmersive])
+
+      // 离开阅读器时如果仍处于全屏，则退出全屏（返回目录/书架/插图本都一样）。
+      useEffect(() => {
+        const previous = prevViewRef.current
+        prevViewRef.current = current.view
+        if (previous === 'reader' && current.view !== 'reader') {
+          const state = readFullscreen()
+          if (state === true || (state === undefined && immersiveRef.current)) {
+            try {
+              const value = sidebarRight && typeof sidebarRight.exitFullscreen === 'function'
+                ? sidebarRight.exitFullscreen()
+                : undefined
+              if (value && typeof value.then === 'function') Promise.resolve(value).catch(() => {})
+            } catch { /* ignore */ }
+            immersiveRef.current = false
+            setImmersive(false)
+          }
+        }
+      }, [current.view, sidebarRight, readFullscreen])
+
+      function toggleImmersive() {
+        if (!canImmersive) return
+        const intended = !immersiveRef.current
+        try {
+          const value = intended
+            ? sidebarRight.enterFullscreen()
+            : sidebarRight.exitFullscreen()
+          immersiveRef.current = intended
+          setImmersive(intended)
+          const resync = () => { if (aliveRef.current) syncImmersive(intended) }
+          if (value && typeof value.then === 'function') {
+            Promise.resolve(value).then(resync, resync)
+          }
+          nextFrame(resync)
+        } catch {
+          syncImmersive(!intended)
+        }
+      }
+
+      function exitImmersive() {
+        if (!canImmersive) return
+        try {
+          const value = sidebarRight.exitFullscreen()
+          immersiveRef.current = false
+          setImmersive(false)
+          const resync = () => { if (aliveRef.current) syncImmersive(false) }
+          if (value && typeof value.then === 'function') {
+            Promise.resolve(value).then(resync, resync)
+          }
+          nextFrame(resync)
+        } catch { /* ignore */ }
+      }
+
+      // ---------------------------------------------------------- 面板内任务（翻译 / 插图本）
+      function stopPolling(type) {
+        const handle = timersRef.current[type]
+        if (handle !== null && handle !== undefined) {
+          clearTimeout(handle)
+          timersRef.current[type] = null
+        }
+      }
+
+      async function startStudioJob(type, options) {
+        const bookId = options.bookId
+        const no = options.no
+        const params = type === 'translate'
+          ? { bookId, no, force: Boolean(options.force) }
+          : { bookId, no, mode: options.mode || 'story', style: options.style || 'deco-silhouette' }
+        const token = ++jobTokensRef.current[type]
+        stopPolling(type)
+        const base = {
+          type,
+          key: `${bookId}:${no}`,
+          bookId,
+          no,
+          jobId: '',
+          status: 'starting',
+          stage: 'queued',
+          done: 0,
+          total: 0,
+          message: '',
+          error: null,
+          result: null,
+          params,
+        }
+        setJobs(previous => ({ ...previous, [type]: base }))
+        try {
+          const body = type === 'translate'
+            ? { id: bookId, no, force: params.force }
+            : { id: bookId, no, mode: params.mode, style: params.style }
+          const response = await fetch(`${STUDIO_BASE}?action=${type}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          })
+          const data = await response.json().catch(() => null)
+          if (!aliveRef.current || jobTokensRef.current[type] !== token) return
+          if (!response.ok || !data?.ok || !data?.jobId) {
+            const message = data && typeof data.error === 'string' && data.error.trim()
+              ? data.error.trim()
+              : t('job.startFailed')
+            throw new Error(message)
+          }
+          setJobs(previous => (previous[type]
+            ? {
+                ...previous,
+                [type]: {
+                  ...previous[type],
+                  jobId: data.jobId,
+                  status: 'running',
+                  stage: 'queued',
+                },
+              }
+            : previous))
+          schedulePoll(type, data.jobId, token)
+        } catch (error) {
+          if (!aliveRef.current || jobTokensRef.current[type] !== token) return
+          setJobs(previous => (previous[type]
+            ? {
+                ...previous,
+                [type]: {
+                  ...previous[type],
+                  status: 'error',
+                  stage: 'error',
+                  error: readableError(t, error, 'job.startFailed'),
+                },
+              }
+            : previous))
+        }
+      }
+
+      function schedulePoll(type, jobId, token) {
+        stopPolling(type)
+        timersRef.current[type] = setTimeout(() => {
+          timersRef.current[type] = null
+          if (!aliveRef.current || jobTokensRef.current[type] !== token) return
+          pollStudioJob(type, jobId, token)
+        }, 500)
+      }
+
+      async function pollStudioJob(type, jobId, token) {
+        try {
+          const response = await fetch(`${STUDIO_BASE}?action=job&id=${encodeURIComponent(jobId)}`, {
+            cache: 'no-store',
+          })
+          const data = await response.json().catch(() => null)
+          if (!aliveRef.current || jobTokensRef.current[type] !== token) return
+          if (!response.ok || !data?.ok || !data?.job) {
+            const message = data && typeof data.error === 'string' && data.error.trim()
+              ? data.error.trim()
+              : t('job.notFound')
+            throw new Error(message)
+          }
+          const job = data.job
+          const status = typeof job.status === 'string' ? job.status : 'running'
+          const patch = {
+            status,
+            stage: typeof job.stage === 'string' ? job.stage : '',
+            done: Number.isFinite(Number(job.done)) ? Number(job.done) : 0,
+            total: Number.isFinite(Number(job.total)) ? Number(job.total) : 0,
+            message: typeof job.message === 'string' ? job.message : '',
+            error: job.error ? String(job.error) : null,
+            result: job.result && typeof job.result === 'object' ? job.result : null,
+          }
+          setJobs(previous => (previous[type]
+            ? { ...previous, [type]: { ...previous[type], ...patch } }
+            : previous))
+          if (status === 'running' || status === 'queued' || status === 'starting' || status === 'pending') {
+            schedulePoll(type, jobId, token)
+            return
+          }
+          finishStudioJob(type, job)
+        } catch (error) {
+          if (!aliveRef.current || jobTokensRef.current[type] !== token) return
+          setJobs(previous => (previous[type]
+            ? {
+                ...previous,
+                [type]: {
+                  ...previous[type],
+                  status: 'error',
+                  stage: 'error',
+                  error: readableError(t, error, 'job.pollFailed'),
+                },
+              }
+            : previous))
+        }
+      }
+
+      function finishStudioJob(type, job) {
+        const status = typeof job?.status === 'string' ? job.status : ''
+        if (status === 'done') {
+          if (type === 'translate') {
+            setChapterRefresh(value => value + 1)
+          } else if (type === 'illustrate') {
+            handleIllustrationReady(type, job)
+          }
+        } else if (status === 'error') {
+          const message = typeof job?.error === 'string' && job.error.trim()
+            ? job.error.trim()
+            : t('job.failed')
+          setJobs(previous => (previous[type]
+            ? { ...previous, [type]: { ...previous[type], error: message } }
+            : previous))
+        }
+      }
+
+      async function handleIllustrationReady(type, job) {
+        const record = jobsRef.current[type]
+        const result = job && job.result && typeof job.result === 'object' ? job.result : null
+        if (!record || !result) return
+        const bookId = record.bookId
+        const no = record.no
+        let edition = null
+        try {
+          const response = await fetch(`/readkit/api/illustrated?id=${encodeURIComponent(bookId)}`)
+          const data = await response.json().catch(() => null)
+          const list = Array.isArray(data?.editions) ? data.editions : []
+          edition = list.find(item => (
+            item
+            && (item.status === undefined || item.status === 'ready')
+            && String(item.edition) === String(result.edition)
+          )) || null
+        } catch { /* 列表读取失败时用任务结果拼出查看地址 */ }
+        if (!edition && result.edition) {
+          edition = {
+            id: bookId,
+            chapterNo: no,
+            edition: result.edition,
+            title: result.title || '',
+            status: 'ready',
+            url: `/readkit/editions?id=${encodeURIComponent(bookId)}&edition=${encodeURIComponent(result.edition)}`,
+          }
+        }
+        if (!edition) return
+        if (!aliveRef.current) return
+        setChapterRefresh(value => value + 1)
+        const view = viewRef.current
+        if (view && view.view === 'reader' && view.bookId === bookId && Number(view.no) === Number(no)) {
+          setFrames(previous => {
+            const top = previous[previous.length - 1]
+            if (!top || top.view !== 'reader' || top.bookId !== bookId || Number(top.no) !== Number(no)) {
+              return previous
+            }
+            return [...previous, { view: 'illustration', bookId, no, edition }]
+          })
+        }
+      }
+
+      async function cancelJob(type) {
+        const record = jobsRef.current[type]
+        if (!record || !record.jobId) return
+        if (record.status !== 'running' && record.status !== 'starting') return
+        try {
+          const response = await fetch(`${STUDIO_BASE}?action=cancel`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id: record.jobId, jobId: record.jobId }),
+          })
+          const data = await response.json().catch(() => null)
+          if (!aliveRef.current) return
+          if (!response.ok || !data?.ok) {
+            const message = data && typeof data.error === 'string' && data.error.trim()
+              ? data.error.trim()
+              : t('job.cancelFailed')
+            setJobs(previous => (previous[type]
+              ? { ...previous, [type]: { ...previous[type], error: message } }
+              : previous))
+          }
+        } catch (error) {
+          if (!aliveRef.current) return
+          setJobs(previous => (previous[type]
+            ? {
+                ...previous,
+                [type]: {
+                  ...previous[type],
+                  error: readableError(t, error, 'job.cancelFailed'),
+                },
+              }
+            : previous))
+        }
+      }
+
+      function dismissJob(type) {
+        jobTokensRef.current[type] += 1
+        stopPolling(type)
+        setJobs(previous => ({ ...previous, [type]: null }))
+      }
+
+      function retryJob(type) {
+        const record = jobsRef.current[type]
+        if (!record || !record.params) return
+        startStudioJob(type, record.params)
+      }
+
+      function startTranslate(force) {
+        if (!current || current.view !== 'reader') return
+        startStudioJob('translate', {
+          bookId: current.bookId,
+          no: current.no,
+          force: Boolean(force),
+        })
+      }
+
+      function startIllustrate() {
+        if (!current || current.view !== 'reader') return
+        startStudioJob('illustrate', {
+          bookId: current.bookId,
+          no: current.no,
+          mode: 'story',
+          style: 'deco-silhouette',
+        })
+      }
+
+      // ---------------------------------------------------------- 视图
+      let viewNode = null
+      if (current.view === 'book') {
+        viewNode = h(BookView, {
+          key: `book:${current.bookId}`,
+          t,
+          bookId: current.bookId,
+          lastNo: lastNoByBook.current[current.bookId] ?? null,
+          onBack: goBack,
+          onOpenChapter: (no, jump) => openChapter(current.bookId, no, jump),
+        })
+      } else if (current.view === 'reader') {
+        viewNode = h(ReaderView, {
+          key: `reader:${current.bookId}`,
+          t,
+          bookId: current.bookId,
+          no: current.no,
+          jump: current.jump || null,
+          session: readerSession(current.bookId, current.no),
+          onBack: goBack,
+          onSwitchChapter: switchChapter,
+          onOpenIllustration: openIllustration,
+          immersive,
+          canImmersive,
+          onToggleImmersive: toggleImmersive,
+          onExitImmersive: exitImmersive,
+          jobs,
+          onStartTranslate: startTranslate,
+          onStartIllustrate: startIllustrate,
+          onCancelJob: cancelJob,
+          onDismissJob: dismissJob,
+          onRetryJob: retryJob,
+          chapterRefresh,
+        })
+      } else if (current.view === 'illustration') {
+        viewNode = h(IllustrationView, {
+          key: `illustration:${current.bookId}:${current.no}:${current.edition?.edition || current.edition?.url || ''}`,
+          t,
+          edition: current.edition,
+          onBack: goBack,
+        })
+      } else if (current.view === 'wordbook') {
+        viewNode = h(WordbookView, { key: 'wordbook', t, onBack: goBack })
+      } else if (current.view === 'review') {
+        viewNode = h(ReviewView, { key: 'review', t, onBack: goBack })
+      } else {
+        viewNode = h(ShelfView, {
+          key: 'shelf',
+          t,
+          onOpenBook: openBook,
+          onOpenWordbook: () => pushFrame({ view: 'wordbook' }),
+          onOpenReview: () => pushFrame({ view: 'review' }),
+        })
+      }
+
+      return h('div', {
+        className: 'rk-root',
+        'data-readkit-panel': '',
+        'data-readkit-view': current.view,
+        'data-readkit-immersive-state': immersive ? 'on' : 'off',
+      },
+        h('style', null, CSS_TEXT),
+        viewNode,
       )
     }
 
@@ -3015,30 +4560,11 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'locale', 'sessions', 'uiWorkspace'],
+      inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'locale'],
       apply(ctx) {
         report('module')
         // 解释语言跟随当前 UI locale：每次请求时通过宿主 locale 服务读取，不缓存初始值。
         readActiveLocale = () => ctx?.locale?.getLocale?.()?.active
-
-        // 一键问 AI：在当前工作区新建对话，把“帮读这一章”的提示发给它，再切过去。
-        const askAI = async ({ workspaceId, prompt, shouldOpen }) => {
-          if (!workspaceId) throw new Error('readkit: workspace unavailable')
-          if (!prompt) throw new Error('readkit: empty prompt')
-          const sessionId = await ctx.sessions.create({ workspaceId })
-          await ctx.sessions.using(sessionId, { source: 'controllerOperation' }, async (reference) => {
-            await reference.ready
-            const scope = ctx.sessions.scope(sessionId)
-            const conversation = scope?.get('conversation')
-            if (typeof conversation?.send !== 'function') {
-              throw new Error('readkit: conversation service unavailable')
-            }
-            await conversation.send(prompt)
-            if (typeof shouldOpen === 'function' && !shouldOpen()) return sessionId
-            ctx.uiWorkspace.openSession(sessionId)
-          })
-          return sessionId
-        }
 
         let t = fallbackText
         try {
@@ -3077,11 +4603,8 @@ window.__ModuleLoader__.load({
             name: 'sidebar.right.pane.tab',
             key: id,
             locale: NS,
-          }, function ReadkitLibrary(slot) {
-            const workspaceId = slot.useWorkspaces(
-              snapshot => snapshot.items.find(item => item.sessionIds.includes(slot.sessionId))?.workspaceId,
-            )
-            return h(Shelf, { t, workspaceId, askAI })
+          }, function ReadkitLibrary(_slot) {
+            return h(ReadkitPanel, { t, sidebarRight: ctx.sidebarRight })
           }))
           report('slot')
         } catch (error) {
@@ -3096,6 +4619,7 @@ window.__ModuleLoader__.load({
             return h('button', {
               type: 'button',
               title: t('tab.description'),
+              'aria-label': t('tab.title'),
               onClick: () => {
                 try {
                   ctx.sidebarRight.openTab('readkit-library')
@@ -3123,7 +4647,7 @@ window.__ModuleLoader__.load({
                 fontSize: 12,
                 cursor: 'pointer',
               },
-            }, '📖', h('span', null, t('tab.title')))
+            }, h(Icon, { name: 'book', size: 14 }), h('span', null, t('tab.title')))
           }
           ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
             name: 'conversation.composer.dock',

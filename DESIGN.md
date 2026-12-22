@@ -1,0 +1,140 @@
+# readkit reading panel — design record
+
+Status: built in the `readkit-dsh` plugin, December 2026.
+Sources: `PRODUCT.md`, `.impeccable/surfaces/readkit-panel.md`, and the shipped
+`client.js` / `index.js` / `studio.js` / `illustrator.js`.
+
+## World
+
+**A single reading desk.** The chapter page is the main object; the panel does
+not open chats or nested settings forms to get things done. The shelf, book
+contents, reader, illustrated edition, wordbook and review are one view stack
+inside the same right-sidebar panel. Translation, illustrated editions and
+Ask AI produce their result here, in place, and keep the reader's position.
+
+**Read mode.** The reading surface is a warm paper page with ink text, a
+serif column and generous leading. Chrome is quiet, DSH-native sans with
+fine rules. A single oxblood ribbon marks active modes and primary
+translation actions; gold and navy appear in marks, lookup and the paper
+illustration language. In dark mode the same page becomes warm near-black
+paper with cream ink rather than a generic gray panel.
+
+The original direction is pinned by the user's brief: 整个布局需要重新优化 /
+一个面板内搞定所有 / 混读也是 HTML，参考本地 mixread 页面. The local
+`mixread-local` page and `readkit/illustrate/templates/page.html` supplied
+the paper palette, serif reading type and underlined term marks.
+
+## Tokens
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--rk-accent` | `#8a2e2a` | `#d79a90` | ribbon, active mode, primary action |
+| `--rk-paper` | `#f4ecda` | `#1d1b17` | reading ground |
+| `--rk-paper-2` | `#fbf6ea` | `#221f1a` | raised paper / quiet ground |
+| `--rk-paper-ink` | `#1f261f` | `#e9e0cd` | body text |
+| `--rk-paper-ink-2` | `#4a4b3f` | `#c9bfa9` | secondary text |
+| `--rk-paper-ink-3` | `#6d6a58` | `#9e9481` | captions, meta |
+| `--rk-rule` | `#c8b58e` | `#544a3a` | hairlines, running rules |
+| `--rk-gold` | `#a9853f` | `#c5a46b` | marks and accents |
+| `--rk-navy` | `#22384d` | `#9ab2c8` | illustrative / example text |
+| `--rk-mark-bg` | `rgba(169,133,63,.16)` | `rgba(197,164,107,.16)` | study marks |
+| `--rk-hit-bg` | `rgba(226,170,60,.38)` | `rgba(201,160,86,.32)` | search hit |
+| `--rk-selection` | `rgba(169,133,63,.32)` | `rgba(197,164,107,.30)` | text selection |
+
+Chrome colors come from DSH's `--dsw-alias-*` tokens and fall back to neutral
+values when the host does not provide them. `color-scheme` is switched per
+theme. The reading type stack is Noto Serif SC / Source Han Serif SC / Songti
+SC / STSong / SimSun / Georgia; controls use the host's system sans stack.
+
+## Layout
+
+- **Root**: `[data-readkit-panel]` with `[data-readkit-view]` in
+  `shelf | book | reader | illustration | wordbook | review` and
+  `[data-readkit-immersive-state="on|off"]`. The panel fills its host
+  container, has a column flex layout, and never allows horizontal overflow.
+- **Shelf**: one line per book: serif title, read/total meta, thin progress
+  rule and a restrained danger-ghost Remove. Wordbook, review and Add book sit
+  in the shelf bar. Import warnings and removal errors stay inline.
+- **Book**: back/context bar, search field, bookmarks list and chapter rows
+  with checkbox, source-page meta, word count and illustrated-edition marker.
+- **Reader**: slim top bar (back, book/chapter context, previous/next,
+  bookmark and Immersive reading) → horizontal six-mode rail → paper scroll
+  with the chapter opener, translation cue, body and end navigation → compact
+  action strip (Ask AI, illustrated edition, Refresh). The reader is no longer
+  nested under the shelf row.
+- **Reading width**: the measure is capped around 700px and centered; at
+  360–520px the column tightens its padding, the mode rail scrolls
+  horizontally if needed, and controls wrap without page-level overflow.
+  Full screen centers the same measure instead of stretching paragraphs.
+- **Ask AI**: a bottom sheet inside the root overlay, with a chapter title,
+  message list, composer and Clear/Stop/Retry/Send controls. It never changes
+  the URL or the reading state.
+- **Jobs**: a slim in-reader strip shows stage, progress bar, count and
+  Cancel; a completed translation re-renders the chapter, a completed
+  illustrated edition opens the edition view.
+- **Lookup**: a small paper-toned card anchored to the chapter bottom; term
+  marks are real buttons with keyboard focus and an accessible name.
+- **Illustrated edition**: the existing edition renders in a sandboxed iframe
+  with a title, source link and a separate New tab action. The iframe cannot
+  run scripts.
+
+## Controls and state rules
+
+- The six reading modes are always first-class buttons. Unavailable modes are
+  disabled with a visible title/aria reason (for example an English chapter
+  with no translation disables Parallel, Chinese-only and Chinese + English;
+  a Chinese original enables only Original and Chinese + English). The legacy
+  `[data-readkit-mode]` markers are kept on the original/bilingual/Chinese
+  buttons.
+- Study modes are selected but never generated by selection alone. The
+  study form has level, ratio (except annotations) and an explicit Generate
+  action; the result is serif paper text with real word-mark buttons.
+- Translation is a separate cue above the body (not a member of the mode
+  rail) and is absent when a current ready translation exists. A stale
+  translation offers re-translation. The job runs in the panel and reports
+  stage, paragraph progress and cancellation.
+- Ask AI is context-scoped to the chapter, with the ready translation and an
+  optional selection. The answer streams over SSE and common Markdown is
+  rendered with React elements (headings, lists, bold, inline code, code
+  blocks, quotes, rules), never `innerHTML`. Focus is trapped in the dialog;
+  Escape closes it first.
+- Immersive reading uses `sidebarRight.enterFullscreen()` /
+  `exitFullscreen()` when available and syncs `isFullscreen()`; it keeps the
+  chapter bar, mode rail and primary actions, hides unrelated chrome, maps
+  ←/→ to chapter navigation and exits on Escape. Leaving the reader exits
+  fullscreen.
+- No in-panel AI path calls `sessions.create`, `uiWorkspace.openSession` or
+  changes the page URL. The panel still works with only the old `sidebarRight`
+  host shape (fullscreen and locale services are guarded).
+
+## Accessibility and motion
+
+- Focus-visible outlines use the oxblood accent; buttons expose
+  `aria-pressed`, `aria-busy`, titles and labels; job strips expose a
+  progressbar; Ask is a labelled modal dialog with a focus trap; keyboard
+  arrows do not navigate while typing or while the dialog is open.
+- Motion is limited to the sheet entrance and short state transitions; it is
+  disabled by the host's reduced-motion preference. Overflow uses internal
+  scroll containers. Contrast was measured in light and dark themes
+  (automated body contrast ≥ 4.0 in dark); the 63 black-box checks pass,
+  including the 360/520px overflow and dark-theme checks.
+
+## Verification and finish review
+
+- Black-box acceptance tree `_readkit_onepanel_verify`: **63/63** after the
+  final `client.js` change (static 11, host 25, ui 27), including real
+  `readkit.py` translate/illustrate publish, SSE streaming, 360/520px
+  overflow, dark theme and legacy host regressions. Old host suites:
+  features 24/24, mixread 75/75, translate/illustrate 16/16.
+- Real DSH 3080 instance after re-applying `include:readkit`: opened the
+  Reading library through the composer's 读书库 dock, followed the real
+  shelf → chapter path in the one-panel reader, and observed real Ask AI SSE
+  deltas arriving in separate steps. Screenshots and the live probe scripts
+  are kept with the task record, not in the package.
+- Finish verdict: **accepted for the one-panel reading design**. Known
+  limits: the README demo GIFs still show the previous panel layout and were
+  not re-recorded in this build; the in-panel illustrated-edition path
+  supports `story` only (`explainer` stays on the skill path); the Ask answer
+  renderer covers the common Markdown subset and keeps unknown syntax as
+  plain text; the panel works on the supported DSH right-sidebar surface and
+  has not been run in macOS host apps.

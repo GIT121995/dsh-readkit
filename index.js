@@ -18,6 +18,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { createLearningHandler } from './learning.js'
+import { createStudioHandler } from './studio.js'
 
 export const name = 'readkit'
 export const inject = ['tools', 'webServer', 'skills']
@@ -1529,6 +1530,26 @@ export function apply(ctx, config = {}) {
     path: '/readkit/api/learning',
     handler: learningHandler,
   }), 'readkit: learning api')
+
+  // 面板内 AI（Ask / 翻译 / 插图任务）：单一精确路由，按请求读取 DSH 可选服务与书库。
+  const studioHandler = createStudioHandler(ctx, resolved, {
+    getService,
+    callPython,
+    readBook,
+    readChapter,
+    bookDir,
+    parseMarkdownParts,
+    detectLanguage,
+    sha256Hex,
+    readBody,
+    sendNodeJson,
+    briefError,
+  })
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/readkit/api/studio',
+    handler: studioHandler,
+  }), 'readkit: studio api')
 
   // 插图本 HTML 只读路由：GET/HEAD，严格版本名校验，就绪才服务。
   ctx.effect(() => ctx.webServer.register({

@@ -9,7 +9,7 @@ An illustrated edition is a derived file: the source and `chapters/` are not mod
 ## When to use
 
 - The user wants a chapter made into an illustrated edition, for example “turn chapter 5 into an illustrated edition”.
-- A new conversation opened after clicking “Create an illustrated edition” in the book library panel (the prompt includes `readkit-illustrate`, the book directory, and the chapter number).
+- The user asks in the conversation to make a chapter into an illustrated edition (the "Make illustrated edition" button in the book library panel uses the built-in accelerated `story` pipeline directly and does not load this skill).
 - You need to inspect existing editions or generate another edition to meet new requirements.
 
 **Translate foreign texts first**: If a foreign-language chapter has no ready translation, `readkit_illustrate init` errors (it requires translation first). First translate the chapter into Simplified Chinese with the `readkit-translate` skill and `publish`, then come back to make the illustrated edition. For a Chinese original book, use the source text directly.
@@ -137,7 +137,7 @@ Optional `figures` (illustration count) and `title` (update the title). If `figu
 
 - You may call `list` to confirm that this `edition` has `status:"ready"` and that `figures` matches the actual number of illustrations in the page. Only `ready` editions appear in the book library panel and table-of-contents markers; `draft` is invisible.
 - Report to the user (in Chinese): `edition`, `title`, `mode`, `textSource` / `textLang` (whether the translation or the Chinese original was used), illustration count, output location (`editionDir/index.html` and `meta.json`), and whether validation passed.
-- Tell the user: go back to the book library panel and click **Refresh** to see “View illustrated edition”; the page is displayed read-only in a sandboxed iframe within the panel and can also be opened in a new tab. Generation does not modify the source; bookmarks and search still locate text by the source.
+- Tell the user: refresh the book library panel or reopen the chapter to see "View illustrated edition"; the page is displayed read-only in a sandboxed iframe within the panel and can also be opened in a new tab. Generation does not modify the source; bookmarks and search still locate text by the source.
 
 ## Safety boundaries
 
