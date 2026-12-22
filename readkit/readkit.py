@@ -130,13 +130,35 @@ def _pdf_blocks(page) -> list[dict]:
 
 
 def _is_two_column(text_blocks: list[dict], width: float) -> bool:
-    """左右栏各 >=2 个文本块、纵向范围有重叠、且中间留有栏间空隙。"""
+    """判断是否为真正的双栏页。
+
+    除了左右各 >=2 个文本块、纵向有重叠、中间有栏间空隙外，还要求两栏
+    文字各占全页 >=25%、合计 >=60%，且左右各至少 2 个较完整文本块。
+    这样单栏页中少量页边/图标碎片不会触发整页重排。
+    """
     mid = width / 2
     left = [b for b in text_blocks if b["x1"] <= mid]
     right = [b for b in text_blocks if b["x0"] >= mid]
     if len(left) < 2 or len(right) < 2:
         return False
     if max(b["x1"] for b in left) >= min(b["x0"] for b in right):
+        return False
+    total_chars = sum(len(b["text"]) for b in text_blocks)
+    if total_chars <= 0:
+        return False
+    left_chars = sum(len(b["text"]) for b in left)
+    right_chars = sum(len(b["text"]) for b in right)
+    if left_chars < 0.25 * total_chars or right_chars < 0.25 * total_chars:
+        return False
+    if left_chars + right_chars < 0.60 * total_chars:
+        return False
+    if sum(1 for b in left if len(b["text"]) >= 20) < 2:
+        return False
+    if sum(1 for b in right if len(b["text"]) >= 20) < 2:
+        return False
+    left_span = max(b["x1"] for b in left) - min(b["x0"] for b in left)
+    right_span = max(b["x1"] for b in right) - min(b["x0"] for b in right)
+    if left_span < 0.25 * width or right_span < 0.25 * width:
         return False
     for lb in left:
         for rb in right:
@@ -594,19 +616,29 @@ def split_pdf_chapters(
         return f"{lo}-{hi}"
 
     chapters: list[tuple[str, str, str]] = []
-    first_page = entries[0][0]
+    # 同一页上可能有多个同层级书签；合并为一章，标题按顺序去重保留，避免丢标题。
+    groups: list[tuple[int, list[str]]] = []
+    for page_no, _idx, title in entries:
+        if groups and groups[-1][0] == page_no:
+            groups[-1][1].append(title)
+        else:
+            groups.append((page_no, [title]))
+
+    first_page = groups[0][0]
     if first_page > 1:
         pre = join_pages(1, first_page - 1)
         if len(pre) >= 200:
             chapters.append(("前言", pre, span(1, first_page - 1)))
 
-    for k, (start, _idx, title) in enumerate(entries):
-        end = entries[k + 1][0] - 1 if k + 1 < len(entries) else total
+    for k, (start, titles) in enumerate(groups):
+        end = groups[k + 1][0] - 1 if k + 1 < len(groups) else total
         if end < start:
             continue
         body = join_pages(start, end)
         if not body:
             continue
+        unique = list(dict.fromkeys(t.strip() for t in titles if t.strip()))
+        title = " / ".join(unique) or f"第 {k + 1} 节"
         chapters.append((title, body, span(start, end)))
 
     final: list[tuple[str, str, str]] = []

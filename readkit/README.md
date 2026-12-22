@@ -221,7 +221,7 @@ For the Agent-facing workflow, visual consistency, and security boundaries, see 
 ## PDF chapters, source pages and column order
 
 - **Text layer**: text PDFs are extracted from the PyMuPDF text layer; running headers and footers are cleaned automatically.
-- **Bookmark chapters**: when a PDF has a usable bookmark outline, `ingest` splits chapters along the bookmark hierarchy — it picks the shallowest level with at least two valid entries and runs each chapter from its start page to the page before the next bookmark. Body text before the first bookmark becomes a preface chapter when it is long enough. Without usable bookmarks, ingestion falls back to the original heading/length splitting rules.
+- **Bookmark chapters**: when a PDF has a usable bookmark outline, `ingest` splits chapters along the bookmark hierarchy — it picks the shallowest level with at least two valid entries and runs each chapter from its start page to the page before the next bookmark; bookmarks that start on the same page are merged into one chapter with their titles kept in order. Body text before the first bookmark becomes a preface chapter when it is long enough. Without usable bookmarks, ingestion falls back to the original heading/length splitting rules.
 - **Source pages**: bookmark chapters carry a `pages` field in `toc[]` in `00_meta.json` (1-based physical PDF pages, e.g. `"12-30"`); `readkit toc`, the panel's table of contents and the top of the reader all show the source pages.
 - **Two-column order**: two-column pages are ordered left column, then right column, top to bottom within each column; single-column pages keep their original order.
 

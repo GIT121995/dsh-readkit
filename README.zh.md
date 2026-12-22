@@ -48,7 +48,7 @@ pip install pymupdf python-docx beautifulsoup4
 
 **`readkit_pages`** — 把扫描版 PDF 渲染成 PNG，返回图片的绝对路径，由模型直接看图转录。**不做 OCR**：表格、目录层级、版式都保得住。
 
-**PDF 支持** — 文字型 PDF 用 PyMuPDF 文本层提取；有书签/目录时按书签层级切章（取最浅且至少含 2 条有效书签的层级），无可用书签时回退到标题/长度切章。书签切出的章节记录 1 基物理页范围（如 `12-30`），可在目录、阅读器顶部和 `readkit toc` 看到来源页码；双栏页面按先左栏、后右栏整理。扫描版 PDF 不做本地 OCR，仍用 `readkit_pages` 渲染页面 PNG 交给多模态模型。
+**PDF 支持** — 文字型 PDF 用 PyMuPDF 文本层提取；有书签/目录时按书签层级切章（取最浅且至少含 2 条有效书签的层级），同一页开始的书签合并为一章并保留全部标题；无可用书签时回退到标题/长度切章。书签切出的章节记录 1 基物理页范围（如 `12-30`），可在目录、阅读器顶部和 `readkit toc` 看到来源页码；双栏页面按先左栏、后右栏整理。扫描版 PDF 不做本地 OCR，仍用 `readkit_pages` 渲染页面 PNG 交给多模态模型。
 
 **`readkit_translate`** — 把外文章节译成简体中文，按段落对齐后落盘（参数：`action`、`book`、`chapter`、`file`、`glossaryFile`）：
 
