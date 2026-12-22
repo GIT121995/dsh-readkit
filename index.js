@@ -1206,13 +1206,15 @@ async function handleImport(req, res, config) {
             sendNodeJson(res, 400, {
               ok: false,
               code: 'NO_TEXT',
-              error: '没有提取到可读文字（可能是扫描版 PDF）；请先用 readkit_pages 渲染页面转录为 Markdown 再导入',
+              error: '没有提取到可读文字（可能是扫描版 PDF）；请确认 OCR 引擎可用（Windows 内置 OCR，或 pip install rapidocr onnxruntime），也可以先用 readkit_pages 渲染页面转录为 Markdown 再导入',
             })
             return
           }
           const warnings = []
-          if (meta.extract?.scanned) warnings.push('SCANNED_PDF')
-          if ((meta.chars ?? 0) < 500) warnings.push('LOW_TEXT')
+          const ocr = meta.extract?.ocr
+          if (meta.extract?.scanned && !ocr) warnings.push('SCANNED_PDF')
+          if ((meta.chars ?? 0) < 500 && !ocr) warnings.push('LOW_TEXT')
+          if (ocr) warnings.push('OCR_USED')
           book = {
             id,
             title: meta.book ?? id,

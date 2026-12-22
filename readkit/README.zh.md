@@ -40,7 +40,7 @@ python readkit.py next "library/书名"
 | 格式 | 提取器 | 说明 |
 |---|---|---|
 | `.epub` | 直接解析 spine | 章节边界最准，首选 |
-| `.pdf` | PyMuPDF | 文本层提取；书签切章并记录来源页码；双栏先左后右；自动去页眉页脚；扫描版会报警 |
+| `.pdf` | PyMuPDF | 文本层提取；扫描版自动 OCR（Windows 默认用系统内置 OCR，RapidOCR 可选）；书签切章并记录来源页码；双栏先左后右；自动去页眉页脚 |
 | `.docx` | python-docx + XML 兜底 | 表格、文本框都能拿到 |
 | `.txt` `.md` | 自动识别编码 | utf-8 / gb18030 / big5 |
 | `.html` `.htm` | BeautifulSoup | |
@@ -59,7 +59,7 @@ python readkit.py next "library/书名"
 | `progress <书>` | ✅/⬜ 看读到哪了 |
 | `next <书>` | 下一章是哪个 |
 | `feynman <书> [章]` | **生成费曼讲稿**（默认下一章未读的） |
-| `render <pdf> [--pages 1-14]` | **扫描版 → 页面 PNG**，交给多模态模型直接读 |
+| `render <pdf> [--pages 1-14]` | **PDF → 页面 PNG**，交给多模态模型直接读（扫描版 PDF 在 ingest 时也会自动 OCR） |
 | `translate init <书> <章>` | 建立译文草稿记录，返回源文件、段落数、哈希与术语表（JSON） |
 | `translate publish <书> <章> --file <译文.md> [--glossary-file <术语表.md>]` | 校验段落对齐并发布译文，可同时更新术语表（JSON） |
 | `translate list <书>` | 列出译文状态、段落数与 `stale`（JSON） |
@@ -226,32 +226,28 @@ python readkit.py illustrate list library/书名
 - **来源页码**：书签切出的章节在 `00_meta.json` 的 `toc[]` 中带 `pages` 字段（1 基 PDF 物理页，形如 `"12-30"`）；`readkit toc`、面板目录和阅读器顶部都显示来源页码。
 - **双栏阅读顺序**：双栏页面按「先左栏、后右栏、栏内自上而下」整理；单栏页面保持原顺序。
 
-## 扫描版 PDF：不做 OCR
+## 扫描版 PDF：自动 OCR
+
+扫描版/纯图片 PDF 在 `ingest` 时缺少文本层会自动 OCR：
+
+- **Windows（默认）**：使用系统内置 OCR（WinRT，经 Windows PowerShell 5.1 调用），无需额外安装；其他系统或 Windows OCR 失败时，`auto` 回退到 RapidOCR。
+- **RapidOCR（可选/高精度备选）**：`pip install rapidocr onnxruntime`。
+- **引擎选择**：`READKIT_OCR_ENGINE=auto|windows|rapidocr|off`（默认 `auto`；`off` 关闭 OCR，保持旧行为：跳过识别，0 章拒绝导入）。
+- **结果**：`00_meta.json` 记录 `extract.ocr`（`engine`、`pages`、`text_pages`、`chars`、`dpi`）；没有可用书签时按页切章，标题为「第 N 页」并保留来源页码；OCR 成功导入会给出 `OCR_USED` 提示。
+- **回退**：引擎不可用、被关闭或未识别到文字时保留原有警告（`extract.ocr_error` 记录原因），0 章时 `ingest` 仍失败。
+
+需要保留版式时，渲染给多模态模型的路径仍然保留：
 
 ```powershell
 python readkit.py render "扫描版.pdf" --pages 1-14
 ```
 
-把每页渲染成 PNG，然后**直接让多模态模型看图转写**，写成 md 再 `ingest`。
-面板导入 0 章（纯图片）PDF 会返回 `NO_TEXT` 错误并清理刚创建的空书目录，需要先按上面的方式渲染转写。
-
-为什么不用 OCR 引擎（RapidOCR / Tesseract / PaddleOCR）：
-
-| | OCR 引擎 | 模型直接看图 |
-|---|---|---|
-| 表格 | 拍平成文本流，行列关系丢失 | 保留行列 |
-| 版式（多栏、页眉页脚） | 按检测框顺序拼接，经常串行 | 按语义读 |
-| 图注 / 圈注 / 箭头 | 基本丢失 | 能描述 |
-| 依赖 | 要装引擎、修 C++ 运行库、模型下不动就崩 | 零依赖 |
-| 成本 | 本地免费，慢 | 按图计费 |
-
-14 页这种量级，看图又准又省事。几百页的书，先用 `render --pages 3` 只读目录，
-再按需读需要的那几章——**和检索式读书一个逻辑：不读完，只读该读的。**
+把每页渲染成 PNG，然后**直接让多模态模型看图转写**，写成 md 再 `ingest`。面板导入 0 章（纯图片）PDF 会返回 `NO_TEXT` 错误并清理刚创建的空书目录，需要先按上面的方式渲染转写，或确认 OCR 引擎可用（Windows 内置 OCR，或 `pip install rapidocr onnxruntime`）。
 
 ## 调参
 
 - **切章太碎/太粗**：`ingest --min-chars 400` 合并更积极；`--max-chars 20000` 让每章更小（便于一次读一章）。
-- **书架清理**：读书库面板中每本书有“移除书籍”按钮（带确认），只删除书库内的副本与派生文件并保留原始文件；导入 0 章的扫描版 PDF 会以 `NO_TEXT` 拒绝。
+- **书架清理**：读书库面板中每本书有“移除书籍”按钮（带确认），只删除书库内的副本与派生文件并保留原始文件；扫描版 PDF 在 OCR 后仍切出 0 章（引擎不可用、被关闭或未识别到文字）时会以 `NO_TEXT` 拒绝。
 - **公式/图表丢失**：纯文本提取拿不到图。技术书建议保留原 PDF，看图和公式时回原文对照。
 
 ## 设计原则

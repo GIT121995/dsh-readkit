@@ -40,7 +40,7 @@ Then open `STUDY.md` and follow that loop.
 | Format | Extractor | Notes |
 |---|---|---|
 | `.epub` | parse the spine directly | most accurate chapter boundaries; preferred |
-| `.pdf` | PyMuPDF | text-layer extraction; bookmark chapters with source pages; left-then-right two-column order; strips headers/footers; warns on scanned PDFs |
+| `.pdf` | PyMuPDF | text-layer extraction; automatic OCR for scanned PDFs (Windows built-in OCR by default, RapidOCR optional); bookmark chapters with source pages; left-then-right two-column order; strips headers/footers |
 | `.docx` | python-docx + XML fallback | extracts tables and text boxes too |
 | `.txt` `.md` | automatic encoding detection | utf-8 / gb18030 / big5 |
 | `.html` `.htm` | BeautifulSoup | |
@@ -59,7 +59,7 @@ Then open `STUDY.md` and follow that loop.
 | `progress <书>` | ✅/⬜ see how far you have read |
 | `next <书>` | which chapter is next |
 | `feynman <书> [章]` | **generate a Feynman explanation** (defaults to the next unread chapter) |
-| `render <pdf> [--pages 1-14]` | **scanned PDF → page PNGs**, for a multimodal model to read directly |
+| `render <pdf> [--pages 1-14]` | **PDF → page PNGs**, for a multimodal model to read directly (scanned PDFs are also OCR'd automatically at ingest) |
 | `translate init <书> <章>` | create a translation draft record; returns source file, block count, hashes, and glossary (JSON) |
 | `translate publish <书> <章> --file <译文.md> [--glossary-file <术语表.md>]` | validate paragraph alignment and publish the translation; can update the glossary at the same time (JSON) |
 | `translate list <书>` | list translation status, block counts, and `stale` (JSON) |
@@ -225,31 +225,28 @@ For the Agent-facing workflow, visual consistency, and security boundaries, see 
 - **Source pages**: bookmark chapters carry a `pages` field in `toc[]` in `00_meta.json` (1-based physical PDF pages, e.g. `"12-30"`); `readkit toc`, the panel's table of contents and the top of the reader all show the source pages.
 - **Two-column order**: two-column pages are ordered left column, then right column, top to bottom within each column; single-column pages keep their original order.
 
-## Scanned PDFs: no OCR
+## Scanned PDFs: automatic OCR
+
+Scanned/image-only PDFs are OCR'd automatically during `ingest` when the text layer is missing:
+
+- **Windows (default)**: uses the built-in system OCR (WinRT, called through Windows PowerShell 5.1) — no extra installation. On other systems, or when Windows OCR fails, `auto` falls back to RapidOCR.
+- **RapidOCR (optional / high-accuracy fallback)**: `pip install rapidocr onnxruntime`.
+- **Engine selection**: `READKIT_OCR_ENGINE=auto|windows|rapidocr|off` (default `auto`; `off` disables OCR and keeps the old behaviour, where a scanned PDF that yields zero chapters is rejected).
+- **Result**: `00_meta.json` records `extract.ocr` (`engine`, `pages`, `text_pages`, `chars`, `dpi`); with no usable bookmarks the OCR text is split page by page with titles like `第 N 页` and source page ranges; a successful OCR import returns an `OCR_USED` notice.
+- **Fallback**: if the engine is unavailable, disabled, or recognizes no text, extraction keeps its original warnings (`extract.ocr_error` records the reason), and `ingest` still fails on zero chapters.
+
+The render path to a multimodal model is still available for pages where layout matters:
 
 ```powershell
 python readkit.py render "扫描版.pdf" --pages 1-14
 ```
 
-Render each page to PNG, then **have a multimodal model read the images and transcribe them directly**, write it as markdown, and `ingest` it.
-When the panel imports an image-only PDF that yields zero chapters, it returns a `NO_TEXT` error and removes the empty book directory; render and transcribe it first.
-
-Why not use an OCR engine (RapidOCR / Tesseract / PaddleOCR):
-
-| | OCR engine | Model reads the image directly |
-|---|---|---|
-| Tables | flattened into a text stream; row and column relationships are lost | row and column structure is preserved |
-| Layout (multi-column, headers/footers) | concatenated in detection-box order; often interleaved incorrectly | read semantically |
-| Captions / callouts / arrows | mostly lost | can be described |
-| Dependencies | must install an engine and fix C++ runtimes; crashes if models fail to download | zero dependencies |
-| Cost | free locally, but slow | billed per image |
-
-For something on the scale of 14 pages, reading images is both accurate and easy. For a book with hundreds of pages, first run `render --pages 3` to read only the table of contents, then read only the chapters you need — **the same logic as search-based reading: don't read it all, read only what you need.**
+Render each page to PNG, then **have a multimodal model read the images and transcribe them directly**, write it as markdown, and `ingest` it. When the panel imports an image-only PDF that yields zero chapters, it returns a `NO_TEXT` error and removes the empty book directory; render and transcribe it first, or check the OCR engine (Windows built-in OCR, or `pip install rapidocr onnxruntime`).
 
 ## Tuning
 
 - **Chapters too fragmented/too coarse**: `ingest --min-chars 400` merges more aggressively; `--max-chars 20000` makes each chapter smaller (easier to read one chapter at a time).
-- **Bookshelf cleanup**: in the reading panel each book has a Remove book button (with confirmation) that deletes only the library copy, including derived files, and keeps the original file; importing a 0-chapter scanned PDF is rejected with `NO_TEXT`.
+- **Bookshelf cleanup**: in the reading panel each book has a Remove book button (with confirmation) that deletes only the library copy, including derived files, and keeps the original file; a scanned PDF that still yields zero chapters (OCR unavailable, disabled, or no text recognized) is rejected with `NO_TEXT`.
 - **Formulas/figures lost**: plain-text extraction cannot get images. For technical books, keep the original PDF and refer back to it for figures and formulas.
 
 ## Design principles

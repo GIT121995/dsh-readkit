@@ -27,6 +27,9 @@ dsh plugin --profile web add git+https://github.com/GIT121995/dsh-readkit.git
 
 # 安装 readkit 的 Python 依赖
 pip install pymupdf python-docx beautifulsoup4
+
+# 可选：扫描版 PDF 的 RapidOCR 引擎（Windows 内置 OCR 无需额外安装）
+pip install rapidocr onnxruntime
 ```
 
 重启 `dsh web` 后，右侧栏出现「读书库」面板（学习层同样需要重启到新的 Host/客户端进程后生效）。插件自带 `readkit/` 引擎；默认书库在 `readkit/library/`，可以用配置里的 `root` / `library` 指向自己的目录。
@@ -46,9 +49,11 @@ pip install pymupdf python-docx beautifulsoup4
 | `progress` / `next` | 读到哪了、下一章是哪章 |
 | `feynman` | 生成费曼讲稿模板（三条禁令 + 验收判据） |
 
-**`readkit_pages`** — 把扫描版 PDF 渲染成 PNG，返回图片的绝对路径，由模型直接看图转录。**不做 OCR**：表格、目录层级、版式都保得住。
+**`readkit_pages`** — 把 PDF 页面渲染成 PNG，返回图片的绝对路径，由多模态模型直接看图转录。这条看图路径仍然保留（能保住表格、目录层级、版式）；同时 `ingest` 也会对扫描版 PDF 自动做 OCR。
 
-**PDF 支持** — 文字型 PDF 用 PyMuPDF 文本层提取；有书签/目录时按书签层级切章（取最浅且至少含 2 条有效书签的层级，若该层单章覆盖全书 ≥50% 页数则自动下钻到更深层级），同一页开始的书签合并为一章并保留全部标题；无可用书签时先按文本字号/字体大小识别标题切章（过滤页眉页脚与页码），再回退到原有标题/长度切章。书签或字号切出的章节记录 1 基物理页范围（如 `12-30`），可在目录、阅读器顶部和 `readkit toc` 看到来源页码；双栏页面按先左栏、后右栏整理。扫描版 PDF 不做本地 OCR，仍用 `readkit_pages` 渲染页面 PNG 交给多模态模型；面板导入切出 0 章的扫描版 PDF 会明确失败并清理空书。
+**PDF 支持** — 文字型 PDF 用 PyMuPDF 文本层提取；有书签/目录时按书签层级切章（取最浅且至少含 2 条有效书签的层级，若该层单章覆盖全书 ≥50% 页数则自动下钻到更深层级），同一页开始的书签合并为一章并保留全部标题；无可用书签时先按文本字号/字体大小识别标题切章（过滤页眉页脚与页码），再回退到原有标题/长度切章。书签或字号切出的章节记录 1 基物理页范围（如 `12-30`），可在目录、阅读器顶部和 `readkit toc` 看到来源页码；双栏页面按先左栏、后右栏整理。
+
+扫描版 PDF 在入库时会自动 OCR：Windows 上默认使用 Windows OCR（系统内置 OCR，WinRT，经 Windows PowerShell 5.1 调用，无需额外安装）；RapidOCR 为备选/高精度引擎（`pip install rapidocr onnxruntime`）。可用环境变量 `READKIT_OCR_ENGINE=auto|windows|rapidocr|off` 选择引擎（默认 `auto`；`off` 关闭 OCR，保持旧行为：跳过 OCR，0 章仍拒绝导入）。OCR 结果记录在 `meta.extract.ocr`（`engine`、`pages`、`text_pages`、`chars`、`dpi`）；没有可用书签时按页切章，标题为「第 N 页」并保留来源页码。OCR 成功导入会给出 `OCR_USED` 提示。引擎不可用、被关闭或没有识别到文字时仍保留原有警告，`readkit_pages` 仍可渲染页面 PNG 交给多模态模型；只有 0 章时才以 `NO_TEXT` 明确失败并清理空书。
 
 **`readkit_translate`** — 把外文章节译成简体中文，按段落对齐后落盘（参数：`action`、`book`、`chapter`、`file`、`glossaryFile`）：
 
@@ -87,7 +92,7 @@ pip install pymupdf python-docx beautifulsoup4
 - **添加书籍**：点面板右上角「添加书籍」，选择本地 EPUB / PDF / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2（≤ 50 MB）
   - Host 端保存临时文件并调用 `readkit.py ingest`，成功后自动刷新书架、展开新书
   - 导入失败和扫描版 PDF 等提示按界面语言显示在面板里
-  - 扫描版/纯图片 PDF 如果切出 0 章，导入会返回明确错误（`NO_TEXT`）并清理刚创建的空书目录，不会在书架留下 0 章书；请先用 `readkit_pages` 或 `render` 渲染页面，转录成 Markdown 后再导入
+  - 扫描版/纯图片 PDF 会自动 OCR；OCR 成功时导入提示里带 `OCR_USED`。只有切出 0 章（OCR 不可用、被关闭或未识别到文字）时才返回明确错误（`NO_TEXT`）并清理刚创建的空书目录，不会在书架留下 0 章书；仍可先用 `readkit_pages` 或 `render` 渲染页面，转录成 Markdown 后再导入
   - 同名书再次导入会覆盖原有章节
 
 书架、目录和原文来自只读接口 `GET /readkit/api/{books,book,chapter}`，直接读 `library/` 下的文件。全书搜索走 `GET /readkit/api/search?id=<书名>&q=<关键词>`，书签走 `GET / POST / DELETE /readkit/api/bookmarks`，书签保存在 `<library>/.readkit/bookmarks.json`。添加书籍走 `POST /readkit/api/import?name=<文件名>`，移除书籍走 `POST / DELETE /readkit/api/remove?id=<书名>`；两者都需要当前 Web 登录态。
@@ -236,7 +241,7 @@ python readkit/readkit.py illustrate list    library/书名
 ## 限制
 
 - 插件只负责调用本地 `readkit.py`；工具本身不含解析逻辑，`root` 配错会直接报错。
-- 扫描页渲染后需要模型逐页看图，页数多时按需选页（`pages` 参数），不要整本渲染。
+- 扫描版 PDF 会自动 OCR，但识别结果可能有少量错误；需要保留版式或表格时仍可用 `readkit_pages` 渲染页面 PNG 交给模型逐页看图，页数多时按需选页（`pages` 参数），不要整本渲染。
 - 加密 PDF、纯图片 DOCX 可能提取不到文字，`ingest` 会给出警告。
 - 译文与插图本目前只支持单章、简体中文（`zh`）；没有整本批量、PDF 导出或生图 API。
 - 译文/插图本的生成在「新对话」里进行：面板只发起对话，不轮询结果，完成后需要点刷新；模型调用成本计入该对话。学习层的查词/注释/混读则通过 DSH Host 的模型服务在点击时直接调用，成本计入 DSH 模型用量，没有自动重试；插件不读取外部 API Key。
@@ -245,7 +250,7 @@ python readkit/readkit.py illustrate list    library/书名
 - 学习层只支持单章：难词注释和英混中需要非中文原章；中混英需要本章就绪中文译文或中文原书；不预生成、不后台轮询，生成和查词都只在用户操作时发生。真实 DSH 模型已验证；`textToSpeech` 不可用时回退浏览器语音；自动化验收使用契约替身。
 - 书库 GET 接口只读且不允许路径穿越；上传接口要求 Web 登录态，文件名只保留 basename、扩展名走白名单，临时文件保存在 `root/.imports/` 并在入库后清理。学习层新增的写接口只写 `<library>/.readkit/`，同样不允许路径穿越和非法输入。
 - 服务默认只监听 `127.0.0.1`；如果把 host 改成局域网地址，这些接口也会一起暴露。
-- 插件依赖本机 `python`（Python 3.10+）和 `pymupdf`、`python-docx`、`beautifulsoup4`。
+- 插件依赖本机 `python`（Python 3.10+）和 `pymupdf`、`python-docx`、`beautifulsoup4`；`rapidocr` + `onnxruntime` 为可选依赖（Windows 内置 OCR 无需额外安装）。
 
 ## License
 

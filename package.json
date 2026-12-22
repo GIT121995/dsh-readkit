@@ -48,6 +48,7 @@
     "README.zh.md",
     "LICENSE",
     "readkit/readkit.py",
+    "readkit/win_ocr.ps1",
     "readkit/README.md",
     "readkit/README.zh.md",
     "readkit/STUDY.md",

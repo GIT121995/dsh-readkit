@@ -27,6 +27,9 @@ dsh plugin --profile web add git+https://github.com/GIT121995/dsh-readkit.git
 
 # Install readkit's Python dependencies
 pip install pymupdf python-docx beautifulsoup4
+
+# Optional: RapidOCR engine for scanned PDFs (Windows built-in OCR needs no extra install)
+pip install rapidocr onnxruntime
 ```
 
 After restarting `dsh web`, the "Reading library" panel appears in the right sidebar (the learning layer likewise takes effect only after restarting into the new Host/client processes). The plugin ships with the `readkit/` engine; the default book library is at `readkit/library/`, and the `root` / `library` config values can point to your own directories.
@@ -46,9 +49,11 @@ When installed via npm, the plugin package directory may be replaced during upgr
 | `progress` / `next` | Where you are and which chapter is next |
 | `feynman` | Generate a Feynman explanation draft template (three prohibitions + acceptance criteria) |
 
-**`readkit_pages`** — renders scanned PDFs to PNG and returns absolute image paths so the model can transcribe by viewing the images directly. **No OCR**: tables, table-of-contents hierarchy and layout are all preserved.
+**`readkit_pages`** — renders PDF pages to PNG and returns absolute image paths so a multimodal model can transcribe by viewing the images directly. This path is still available for scanned pages and preserves tables, table-of-contents hierarchy and layout; `ingest` also runs OCR on scanned PDFs automatically.
 
-**PDF support** — Text PDFs are extracted from the PyMuPDF text layer. When bookmarks/outline entries are available, chapters follow the bookmark hierarchy (the shallowest level with at least two valid entries; if one chapter at that level covers at least 50% of the pages, the next deeper level is used instead), and entries starting on the same page are merged into one chapter with their titles kept in order. Without usable bookmarks, ingestion detects headings by font size (ignoring running headers/footers and page numbers) before falling back to the original heading/length splitter. Bookmark or font-size chapters record a 1-based physical page range (for example `12-30`), shown as source pages in the table of contents, at the top of the reader, and in `readkit toc`. Two-column pages are ordered left column then right column. Scanned PDFs do not use local OCR; `readkit_pages` still renders page PNGs for a multimodal model, and importing a scanned PDF that yields zero chapters fails explicitly and cleans up the empty book.
+**PDF support** — Text PDFs are extracted from the PyMuPDF text layer. When bookmarks/outline entries are available, chapters follow the bookmark hierarchy (the shallowest level with at least two valid entries; if one chapter at that level covers at least 50% of the pages, the next deeper level is used instead), and entries starting on the same page are merged into one chapter with their titles kept in order. Without usable bookmarks, ingestion detects headings by font size (ignoring running headers/footers and page numbers) before falling back to the original heading/length splitter. Bookmark or font-size chapters record a 1-based physical page range (for example `12-30`), shown as source pages in the table of contents, at the top of the reader, and in `readkit toc`. Two-column pages are ordered left column then right column.
+
+Scanned PDFs are OCR'd automatically during ingestion. On Windows the default engine is Windows OCR — the built-in system OCR (WinRT, called through Windows PowerShell 5.1, no extra installation); RapidOCR is an optional/high-accuracy engine (`pip install rapidocr onnxruntime`). Choose the engine with `READKIT_OCR_ENGINE=auto|windows|rapidocr|off` (default `auto`; `off` disables OCR — the old behaviour where OCR is skipped and zero-chapter imports are rejected). OCR results are recorded in `meta.extract.ocr` (`engine`, `pages`, `text_pages`, `chars`, `dpi`); with no usable bookmarks, scanned pages are split page by page with titles like `第 N 页` and keep their source page ranges. A successful OCR import shows an `OCR_USED` notice. If the OCR engine is unavailable, disabled, or recognizes no text, the old warnings are kept and `readkit_pages` still renders page PNGs for a multimodal model; importing a scanned PDF that yields zero chapters fails explicitly (`NO_TEXT`) and cleans up the empty book.
 
 **`readkit_translate`** — translates a foreign-language chapter into Simplified Chinese, aligns it by paragraph and writes it to disk (parameters: `action`, `book`, `chapter`, `file`, `glossaryFile`):
 
@@ -87,7 +92,7 @@ After refreshing the page, a "Reading library" card appears in the right sidebar
 - **Add book**: click "Add book" in the top-right corner of the panel and choose a local EPUB / PDF / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2 (≤ 50 MB)
   - The Host saves a temporary file and calls `readkit.py ingest`; on success the shelf refreshes automatically and the new book is expanded
   - Import failures and scanned-PDF hints are shown in the panel in the UI language
-  - A scanned/image-only PDF that yields zero chapters is rejected with an explicit `NO_TEXT` error and the empty book directory is removed; transcribe it with `readkit_pages` / `render` to Markdown and import that instead
+  - A scanned/image-only PDF is OCR'd automatically; when OCR succeeds, the import carries an `OCR_USED` notice. Only when extraction yields zero chapters (OCR unavailable, disabled, or no text recognized) is it rejected with an explicit `NO_TEXT` error and the empty book directory removed; you can still transcribe it with `readkit_pages` / `render` to Markdown and import that instead
   - Importing a book with the same name again overwrites the existing chapters
 
 The shelf, table of contents and original text come from the read-only API `GET /readkit/api/{books,book,chapter}`, which reads files under `library/` directly. Full-book search uses `GET /readkit/api/search?id=<book name>&q=<keyword>`, bookmarks use `GET / POST / DELETE /readkit/api/bookmarks` and are stored in `<library>/.readkit/bookmarks.json`. Adding a book uses `POST /readkit/api/import?name=<file name>`, removing one uses `POST / DELETE /readkit/api/remove?id=<book name>`; both require the current Web login session.
@@ -236,7 +241,7 @@ The new commands output JSON to stdout.
 ## Limitations
 
 - The plugin is only responsible for invoking the local `readkit.py`; the tool itself contains no parsing logic, and a wrong `root` raises an error directly.
-- After scanned pages are rendered, the model must view each page image; when there are many pages, select pages as needed (the `pages` parameter) instead of rendering the whole book.
+- Scanned PDFs are OCR'd automatically, but recognition may contain errors; for pages where layout or tables must be preserved, `readkit_pages` renders page PNGs for the model to view directly — when there are many pages, select pages as needed (the `pages` parameter) instead of rendering the whole book.
 - Encrypted PDFs and image-only DOCX files may yield no extractable text; `ingest` gives a warning.
 - Translations and illustrated editions currently support single chapters and Simplified Chinese (`zh`) only; there is no whole-book batching, PDF export or image-generation API.
 - Translation/illustrated edition generation happens in a "new conversation": the panel only starts the conversation and does not poll for results, so you need to click Refresh when done; model call cost is counted in that conversation. The learning layer's lookup/glosses/mixed reading instead call the DSH Host model service directly on click; cost is counted in DSH model usage, with no automatic retry; the plugin does not read external API keys.
@@ -245,7 +250,7 @@ The new commands output JSON to stdout.
 - The learning layer supports single chapters only: word glosses and Mixed English-Chinese (英混中) need a non-Chinese original chapter; Mixed Chinese-English (中混英) needs a ready Chinese translation of the chapter or a Chinese original book; there is no pre-generation and no background polling — generation and lookup happen only on user action. Real DSH models have been verified; pronunciation falls back to browser speech when `textToSpeech` is unavailable; automated acceptance uses contract test doubles.
 - Book library GET endpoints are read-only and do not allow path traversal; the upload endpoint requires the Web login session, the file name keeps only the basename, extensions go through a whitelist, and temporary files are stored in `root/.imports/` and cleaned up after ingestion. The learning layer's new write endpoints only write `<library>/.readkit/`, likewise disallowing path traversal and invalid input.
 - The service listens only on `127.0.0.1` by default; if you change host to a LAN address, these endpoints are exposed as well.
-- The plugin depends on local `python` (Python 3.10+) and `pymupdf`, `python-docx`, `beautifulsoup4`.
+- The plugin depends on local `python` (Python 3.10+) and `pymupdf`, `python-docx`, `beautifulsoup4`; `rapidocr` + `onnxruntime` are optional (Windows built-in OCR needs no extra install).
 
 ## License
 

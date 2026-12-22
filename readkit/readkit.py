@@ -23,8 +23,11 @@ import datetime
 import hashlib
 import json
 import math
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import unicodedata
 import zipfile
 from pathlib import Path
@@ -286,6 +289,211 @@ def _font_heading_outline(lines) -> list[list]:
     return [[level_of[bucket(s)], t, p] for p, t, s in candidates]
 
 
+# ---------------------------------------------------------------- 扫描版 PDF OCR
+
+OCR_ENGINE_ENV = "READKIT_OCR_ENGINE"
+OCR_DPI = {"windows": 250, "rapidocr": 150}
+_OCR_WORD_CHAR = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]")
+_OCR_PAGE_NO = re.compile(r"^[\-–—]?\s*\d{1,4}\s*[\-–—]?$")
+
+
+def _ocr_choice() -> str:
+    """读取 READKIT_OCR_ENGINE：auto（默认）/ windows / rapidocr / off。"""
+    raw = (os.environ.get(OCR_ENGINE_ENV) or "auto").strip().lower()
+    if raw in ("auto", "windows", "rapidocr", "off"):
+        return raw
+    print(
+        f"⚠️  忽略非法的 {OCR_ENGINE_ENV}={raw!r}，按 auto 处理",
+        file=sys.stderr,
+    )
+    return "auto"
+
+
+def _ocr_engine_order(choice: str) -> list[str]:
+    if choice == "windows":
+        return ["windows"]
+    if choice == "rapidocr":
+        return ["rapidocr"]
+    if choice == "auto":
+        # Windows 自带 OCR 快得多，优先；其他系统只有 RapidOCR。
+        return ["windows", "rapidocr"] if sys.platform == "win32" else ["rapidocr"]
+    return []
+
+
+def _brief_reason(exc: Exception, limit: int = 180) -> str:
+    text = re.sub(r"\s+", " ", str(exc) or "").strip()
+    return (text or exc.__class__.__name__)[:limit]
+
+
+def _clean_ocr_page(text: str) -> str:
+    """OCR 页文本清理：丢掉纯符号行与孤立页码，其余行原样保留。"""
+    lines: list[str] = []
+    for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        ln = raw.strip()
+        if not ln:
+            continue
+        if not _OCR_WORD_CHAR.search(ln):
+            continue  # 没有任何字母/数字/汉字的纯符号行
+        if _OCR_PAGE_NO.fullmatch(ln):
+            continue  # 孤立页码
+        lines.append(ln)
+    return "\n".join(lines)
+
+
+def _ocr_windows_pdf(doc) -> list[str]:
+    """用 Windows 自带 WinRT OCR（win_ocr.ps1）识别每一页，250dpi 渲染。"""
+    if sys.platform != "win32":
+        raise RuntimeError("Windows OCR 仅支持 Windows")
+    script = Path(__file__).resolve().parent / "win_ocr.ps1"
+    if not script.is_file():
+        raise RuntimeError(f"缺少 OCR 脚本：{script.name}")
+
+    with tempfile.TemporaryDirectory(prefix="readkit-ocr-") as tmp:
+        tmpdir = Path(tmp)
+        images: list[str] = []
+        for page_no, page in enumerate(doc, 1):
+            pix = page.get_pixmap(dpi=OCR_DPI["windows"])
+            img = tmpdir / f"page-{page_no:04d}.png"
+            pix.save(str(img))
+            images.append(str(img))
+
+        input_json = tmpdir / "pages.json"
+        output_json = tmpdir / "ocr.json"
+        input_json.write_text(
+            json.dumps(images, ensure_ascii=False), encoding="utf-8"
+        )
+        cmd = [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            "-InputJson",
+            str(input_json),
+            "-OutputJson",
+            str(output_json),
+        ]
+        kwargs: dict = {
+            "capture_output": True,
+            "timeout": 240,
+            "text": True,
+            "errors": "replace",
+        }
+        if sys.platform == "win32":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            proc = subprocess.run(cmd, **kwargs)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("Windows OCR 超时（240s）") from exc
+        except OSError as exc:
+            raise RuntimeError(f"无法启动 powershell.exe：{_brief_reason(exc)}") from exc
+        if proc.returncode != 0:
+            detail = re.sub(
+                r"\s+", " ", (proc.stderr or proc.stdout or "").strip()
+            )[:180]
+            raise RuntimeError(
+                f"Windows OCR 失败（退出码 {proc.returncode}）：{detail or '无错误输出'}"
+            )
+        if not output_json.is_file():
+            raise RuntimeError("Windows OCR 没有生成结果文件")
+        try:
+            data = json.loads(output_json.read_text(encoding="utf-8-sig"))
+        except Exception as exc:
+            raise RuntimeError(
+                f"Windows OCR 结果无法解析：{_brief_reason(exc)}"
+            ) from exc
+        if isinstance(data, dict):
+            data = [data]
+        if not isinstance(data, list):
+            raise RuntimeError("Windows OCR 输出格式错误")
+
+    pages = [""] * doc.page_count
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        try:
+            page_no = int(item.get("page"))
+        except (TypeError, ValueError):
+            continue
+        if 1 <= page_no <= doc.page_count:
+            pages[page_no - 1] = str(item.get("text") or "")
+    return pages
+
+
+def _ocr_rapidocr_pdf(doc) -> list[str]:
+    """用 RapidOCR（150dpi）识别每一页；懒加载，缺依赖时抛异常。"""
+    try:
+        from rapidocr import RapidOCR
+    except Exception as exc:
+        raise RuntimeError(
+            "RapidOCR 不可用（pip install rapidocr onnxruntime）："
+            + _brief_reason(exc)
+        ) from exc
+    try:
+        engine = RapidOCR(
+            params={
+                "EngineConfig.onnxruntime.intra_op_num_threads": 4,
+                "Global.use_cls": False,
+                "Global.log_level": "error",
+            }
+        )
+    except Exception as exc:
+        raise RuntimeError(f"RapidOCR 初始化失败：{_brief_reason(exc)}") from exc
+
+    pages: list[str] = []
+    for page_no, page in enumerate(doc, 1):
+        try:
+            pix = page.get_pixmap(dpi=OCR_DPI["rapidocr"])
+            result = engine(pix.tobytes("png"))
+            lines = getattr(result, "txts", None) or []
+            pages.append("\n".join(str(t) for t in lines if t))
+        except Exception as exc:
+            raise RuntimeError(
+                f"RapidOCR 第 {page_no} 页识别失败：{_brief_reason(exc)}"
+            ) from exc
+    return pages
+
+
+def _ocr_pdf(doc) -> tuple[list[str] | None, dict]:
+    """扫描版 PDF 逐页 OCR。
+
+    返回 (pages, info)：引擎成功且识别到文字时 pages 为各页文本、info 含
+    {"ocr": {...}}；引擎不可用/失败或识别为空时 pages 为 None、info 含
+    {"ocr_error": "..."}；READKIT_OCR_ENGINE=off 时返回 (None, {})。
+    引擎成功但 0 字时不换下一个引擎（避免空白扫描页耗时翻倍）。
+    """
+    engines = _ocr_engine_order(_ocr_choice())
+    if not engines:
+        return None, {}
+
+    errors: list[str] = []
+    for engine in engines:
+        runner = _ocr_windows_pdf if engine == "windows" else _ocr_rapidocr_pdf
+        try:
+            raw_pages = runner(doc)
+        except Exception as exc:
+            errors.append(f"{engine} OCR 不可用：{_brief_reason(exc)}")
+            continue
+        pages = [_clean_ocr_page(p) for p in raw_pages]
+        if len(pages) < doc.page_count:
+            pages += [""] * (doc.page_count - len(pages))
+        elif len(pages) > doc.page_count:
+            pages = pages[: doc.page_count]
+        chars = sum(len(p) for p in pages)
+        if chars == 0:
+            return None, {"ocr_error": f"{engine} OCR 未识别到文字"}
+        info = {
+            "engine": engine,
+            "pages": doc.page_count,
+            "text_pages": sum(1 for p in pages if p),
+            "chars": chars,
+            "dpi": OCR_DPI[engine],
+        }
+        return pages, {"ocr": info}
+    return None, {"ocr_error": "；".join(errors) or "没有可用的 OCR 引擎"}
+
+
 def extract_pdf(path: Path) -> tuple[str, dict]:
     import pymupdf
 
@@ -294,6 +502,7 @@ def extract_pdf(path: Path) -> tuple[str, dict]:
         outline = doc.get_toc() or []
     except Exception:
         outline = []
+    original_outline = outline
     # 原始书签有效条目不足 2 时，尝试从字体大小识别标题（伪书签）。
     valid_outline = sum(
         len(v) for v in _outline_level_entries(outline, doc.page_count).values()
@@ -330,6 +539,22 @@ def extract_pdf(path: Path) -> tuple[str, dict]:
         info["detected_headings"] = len(pseudo)
         if pseudo:
             outline = pseudo
+    if info["scanned"]:
+        ocr_pages, ocr_info = _ocr_pdf(doc)
+        if ocr_info.get("ocr"):
+            # 用 OCR 文本替换文本层并重算统计；保留 scanned=true，
+            # 丢弃按字体大小生成的伪书签（扫描页没有可信的文字层）。
+            if ocr_pages is not None:
+                pages = ocr_pages
+            info["ocr"] = ocr_info["ocr"]
+            ocr_chars = sum(len(p) for p in pages)
+            info["chars_per_page"] = round(ocr_chars / max(total, 1), 1)
+            info["empty_pages"] = sum(1 for p in pages if len(p.strip()) < 20)
+            info.pop("detected_headings", None)
+            if detect_headings:
+                outline = original_outline
+        elif ocr_info.get("ocr_error"):
+            info["ocr_error"] = ocr_info["ocr_error"]
     pages = strip_running_heads(pages)
     text = "\n\n".join(pages)
     text = re.sub(r"(?m)^\s*\d{1,4}\s*$", "", text)  # 孤立页码
@@ -796,6 +1021,40 @@ def split_pdf_chapters(
     return final
 
 
+def split_ocr_chapters(
+    page_texts: list[str], max_chars: int = 60_000
+) -> list[tuple[str, str, str]]:
+    """OCR 扫描版按页切章：标题「第 N 页」、页码范围「N-N」。
+
+    跳过去掉字母/数字/汉字后不足 2 字的页；单页超过 max_chars 时按段落
+    切成「第 N 页・part」，保留同一页段（与 split_pdf_chapters 一致）。
+    """
+    chapters: list[tuple[str, str, str]] = []
+    for page_no, raw in enumerate(page_texts or [], 1):
+        body = clean_text(str(raw or ""))
+        # 英文页用空格连接被硬换行切断的行（中文页直接拼接）。
+        is_zh = detect_language(body) == "zh"
+        body = merge_lines(body, cjk=is_zh)
+        if len(_OCR_WORD_CHAR.findall(body)) < 2:
+            continue
+        title = f"第 {page_no} 页"
+        span = f"{page_no}-{page_no}"
+        if len(body) <= max_chars:
+            chapters.append((title, body, span))
+            continue
+        buf, size, part = [], 0, 1
+        for p in body.split("\n\n"):
+            buf.append(p)
+            size += len(p)
+            if size >= max_chars * 0.7:
+                chapters.append((f"{title}・{part}", "\n\n".join(buf), span))
+                buf, size, part = [], 0, part + 1
+        if buf:
+            final_title = f"{title}・{part}" if part > 1 else title
+            chapters.append((final_title, "\n\n".join(buf), span))
+    return chapters
+
+
 def safe_name(s: str, limit: int = 40) -> str:
     s = re.sub(r'[\\/:*?"<>|\r\n\t]', " ", s).strip()
     s = re.sub(r"\s+", "_", s)
@@ -841,9 +1100,15 @@ def cmd_ingest(args):
     page_texts = info.pop("_page_texts", None)
 
     warnings = []
-    if info.get("scanned"):
+    ocr_used = info.get("ocr")
+    if info.get("scanned") and not ocr_used:
         warnings.append(
             "疑似扫描版（每页文字极少）：用 render 转成图片，让模型直接读"
+        )
+    if ocr_used:
+        warnings.append(
+            f"已用 OCR 识别扫描页（{ocr_used.get('engine', '')}）"
+            f"：{ocr_used.get('text_pages', 0)}/{ocr_used.get('pages', 0)} 页有字"
         )
     if len(text) < 500:
         warnings.append("提取到的文字极少，检查是否加密 / 图片版 / 提取失败")
@@ -857,6 +1122,11 @@ def cmd_ingest(args):
         if bookmarked:
             chapters = [(t, b) for t, b, _ in bookmarked]
             page_ranges = [p for _, _, p in bookmarked]
+    if chapters is None and ext == ".pdf" and ocr_used and page_texts:
+        ocr_chapters = split_ocr_chapters(page_texts, max_chars=args.max_chars)
+        if ocr_chapters:
+            chapters = [(t, b) for t, b, _ in ocr_chapters]
+            page_ranges = [p for _, _, p in ocr_chapters]
     if chapters is None:
         chapters = split_chapters(text, min_chars=args.min_chars, max_chars=args.max_chars)
     chapters = polish_titles(chapters)
