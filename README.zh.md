@@ -8,7 +8,7 @@
 
 把书变成**可检索的章节**，按费曼法陪你读——不是让 AI 把书读完讲给你听。
 
-![dsh-readkit 演示：读一本书，查词，双向混读，看插图本](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.4.0/demo/media/readkit-demo.zh.gif)
+![dsh-readkit 演示：读一本书，查词，双向混读，看插图本](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.5.0/demo/media/readkit-demo.zh.gif)
 
 除了读原文，还可以让 Agent 在对话里把外文章节译成简体中文（原文 / 中外对照 / 纯中文翻译三模式），或把一章做成单文件自包含的插图本。学习层还可以在阅读器里按等级生成难词注释或中英混读，并用生词本、FSRS 复习和 Anki/CSV 导出管理词汇。
 
