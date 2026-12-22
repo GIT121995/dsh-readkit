@@ -40,7 +40,7 @@ Then open `STUDY.md` and follow that loop.
 | Format | Extractor | Notes |
 |---|---|---|
 | `.epub` | parse the spine directly | most accurate chapter boundaries; preferred |
-| `.pdf` | PyMuPDF | automatically strips headers/footers; warns on scanned PDFs |
+| `.pdf` | PyMuPDF | text-layer extraction; bookmark chapters with source pages; left-then-right two-column order; strips headers/footers; warns on scanned PDFs |
 | `.docx` | python-docx + XML fallback | extracts tables and text boxes too |
 | `.txt` `.md` | automatic encoding detection | utf-8 / gb18030 / big5 |
 | `.html` `.htm` | BeautifulSoup | |
@@ -51,7 +51,7 @@ Then open `STUDY.md` and follow that loop.
 | Command | What it does |
 |---|---|
 | `ingest <文件> [--out library] [--min-chars 800]` | extract + split chapters + output statistics |
-| `toc <书>` | list chapters and character counts |
+| `toc <书>` | list chapters, character counts and source pages (bookmark chapters in PDFs) |
 | `stat <书>` | character count, chapter count, token estimate, warnings |
 | `search <书> "正则" [-C 2] [--max 40]` | **full-book search with context** |
 | `show <书> <章号\|标题片段> [--head N] [--lang zh]` | print one chapter (optionally truncated); `--lang zh` prints that chapter's ready translation, and errors if there is none |
@@ -75,7 +75,7 @@ Then open `STUDY.md` and follow that loop.
 
 ```
 library/<书名>/
-  00_meta.json        # source, character count, chapter table, warnings
+  00_meta.json        # source, character count, chapter table (bookmark chapters carry pages), warnings
   chapters/
     01_前言.md
     02_第一章_记忆术的基础.md
@@ -218,6 +218,13 @@ python readkit.py illustrate list library/书名
 
 For the Agent-facing workflow, visual consistency, and security boundaries, see [illustrate/SKILL.en.md](illustrate/SKILL.en.md).
 
+## PDF chapters, source pages and column order
+
+- **Text layer**: text PDFs are extracted from the PyMuPDF text layer; running headers and footers are cleaned automatically.
+- **Bookmark chapters**: when a PDF has a usable bookmark outline, `ingest` splits chapters along the bookmark hierarchy — it picks the shallowest level with at least two valid entries and runs each chapter from its start page to the page before the next bookmark. Body text before the first bookmark becomes a preface chapter when it is long enough. Without usable bookmarks, ingestion falls back to the original heading/length splitting rules.
+- **Source pages**: bookmark chapters carry a `pages` field in `toc[]` in `00_meta.json` (1-based physical PDF pages, e.g. `"12-30"`); `readkit toc`, the panel's table of contents and the top of the reader all show the source pages.
+- **Two-column order**: two-column pages are ordered left column, then right column, top to bottom within each column; single-column pages keep their original order.
+
 ## Scanned PDFs: no OCR
 
 ```powershell
@@ -241,7 +248,6 @@ For something on the scale of 14 pages, reading images is both accurate and easy
 ## Tuning
 
 - **Chapters too fragmented/too coarse**: `ingest --min-chars 400` merges more aggressively; `--max-chars 20000` makes each chapter smaller (easier to read one chapter at a time).
-- **PDF two-column interleaving**: PyMuPDF outputs per block; when lines interleave, switch to sorting `page.get_text("blocks")` — I can change this if needed.
 - **Formulas/figures lost**: plain-text extraction cannot get images. For technical books, keep the original PDF and refer back to it for figures and formulas.
 
 ## Design principles

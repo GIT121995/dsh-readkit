@@ -110,13 +110,90 @@ def strip_running_heads(pages: list[str], ratio: float = 0.35) -> list[str]:
 
 # ---------------------------------------------------------------- 提取器
 
+def _pdf_blocks(page) -> list[dict]:
+    """把 page.get_text("blocks") 规整成坐标 + 文本 + 是否图片块。"""
+    out = []
+    for b in page.get_text("blocks"):
+        if len(b) < 7:
+            continue
+        out.append(
+            {
+                "x0": float(b[0]),
+                "y0": float(b[1]),
+                "x1": float(b[2]),
+                "y1": float(b[3]),
+                "text": str(b[4] or "").strip(),
+                "image": int(b[6]) != 0,
+            }
+        )
+    return out
+
+
+def _is_two_column(text_blocks: list[dict], width: float) -> bool:
+    """左右栏各 >=2 个文本块、纵向范围有重叠、且中间留有栏间空隙。"""
+    mid = width / 2
+    left = [b for b in text_blocks if b["x1"] <= mid]
+    right = [b for b in text_blocks if b["x0"] >= mid]
+    if len(left) < 2 or len(right) < 2:
+        return False
+    if max(b["x1"] for b in left) >= min(b["x0"] for b in right):
+        return False
+    for lb in left:
+        for rb in right:
+            if min(lb["y1"], rb["y1"]) > max(lb["y0"], rb["y0"]):
+                return True
+    return False
+
+
+def _two_column_page_text(blocks: list[dict], width: float) -> str:
+    """双栏页：以全宽块分带，每带先左栏后右栏，栏内自上而下。"""
+    mid = width / 2
+
+    def is_full_width(b: dict) -> bool:
+        return b["x0"] < mid < b["x1"]
+
+    def column_texts(band: list[dict]) -> list[str]:
+        left = sorted(
+            (b for b in band if not b["image"] and b["text"] and b["x1"] <= mid),
+            key=lambda b: (b["y0"], b["x0"]),
+        )
+        right = sorted(
+            (b for b in band if not b["image"] and b["text"] and b["x0"] >= mid),
+            key=lambda b: (b["y0"], b["x0"]),
+        )
+        return [b["text"] for b in left + right]
+
+    parts: list[str] = []
+    band: list[dict] = []
+    for b in sorted(blocks, key=lambda b: (b["y0"], b["x0"])):
+        if is_full_width(b):
+            parts.extend(column_texts(band))
+            band = []
+            if b["text"] and not b["image"]:
+                parts.append(b["text"])
+        else:
+            band.append(b)
+    parts.extend(column_texts(band))
+    return "\n\n".join(parts)
+
+
 def extract_pdf(path: Path) -> tuple[str, dict]:
     import pymupdf
 
     doc = pymupdf.open(path)
-    pages, empty = [], 0
+    try:
+        outline = doc.get_toc() or []
+    except Exception:
+        outline = []
+    pages, empty, two_column = [], 0, 0
     for page in doc:
-        t = page.get_text("text")
+        blocks = _pdf_blocks(page)
+        text_blocks = [b for b in blocks if not b["image"] and b["text"]]
+        if _is_two_column(text_blocks, page.rect.width):
+            t = _two_column_page_text(blocks, page.rect.width)
+            two_column += 1
+        else:
+            t = page.get_text("text")
         if len(t.strip()) < 20:
             empty += 1
         pages.append(t)
@@ -128,10 +205,17 @@ def extract_pdf(path: Path) -> tuple[str, dict]:
         "chars_per_page": round(chars / max(total, 1), 1),
         "empty_pages": empty,
         "scanned": (empty / max(total, 1) > 0.5) or (chars / max(total, 1) < 80),
+        "outline_entries": len(outline),
+        "two_column_pages": two_column,
     }
     pages = strip_running_heads(pages)
     text = "\n\n".join(pages)
     text = re.sub(r"(?m)^\s*\d{1,4}\s*$", "", text)  # 孤立页码
+    # 供 cmd_ingest 做书签切章；物理页序与 pages 一一对应，写入元数据前弹出。
+    info["_outline"] = outline
+    info["_page_texts"] = [
+        re.sub(r"(?m)^\s*\d{1,4}\s*$", "", p).strip() for p in pages
+    ]
     return text, info
 
 
@@ -460,6 +544,94 @@ def split_chapters(text: str, min_chars: int = 800, max_chars: int = 60_000):
     return final
 
 
+def _pdf_outline_entries(outline, page_count: int) -> list[tuple[int, int, str]]:
+    """取最浅且有效条目 >=2 的书签层级；返回按页码排序的 (页码, 原序, 标题)。"""
+    by_level: dict[int, list[tuple[int, int, str]]] = {}
+    for idx, item in enumerate(outline or []):
+        try:
+            level = int(item[0])
+            title = str(item[1] or "").strip()
+            page = int(item[2])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if level < 1 or not (1 <= page <= page_count):
+            continue
+        if title.lower() in JUNK_TITLE:
+            continue
+        by_level.setdefault(level, []).append((page, idx, title))
+    for level in sorted(by_level):
+        entries = by_level[level]
+        if len(entries) >= 2:
+            return sorted(entries, key=lambda e: (e[0], e[1]))
+    return []
+
+
+def split_pdf_chapters(
+    pages: list[str],
+    outline,
+    min_chars: int = 800,
+    max_chars: int = 60_000,
+) -> list[tuple[str, str, str]]:
+    """按 PDF 书签切章，页码为 1 基物理页。
+
+    返回 [(标题, 正文, "起始页-结束页"), ...]。书签章节不按 min_chars 合并
+    （两章的小 PDF 仍保留两章）；超过 max_chars 时沿用段落切分，并保留同一页段。
+    """
+    page_texts = [merge_lines(clean_text(str(p or ""))) for p in pages]
+    total = len(page_texts)
+    if not total:
+        return []
+    entries = _pdf_outline_entries(outline, total)
+    if len(entries) < 2:
+        return []
+
+    def join_pages(lo: int, hi: int) -> str:
+        if hi < lo:
+            return ""
+        return "\n\n".join(t for t in page_texts[lo - 1:hi] if t).strip()
+
+    def span(lo: int, hi: int) -> str:
+        return f"{lo}-{hi}"
+
+    chapters: list[tuple[str, str, str]] = []
+    first_page = entries[0][0]
+    if first_page > 1:
+        pre = join_pages(1, first_page - 1)
+        if len(pre) >= 200:
+            chapters.append(("前言", pre, span(1, first_page - 1)))
+
+    for k, (start, _idx, title) in enumerate(entries):
+        end = entries[k + 1][0] - 1 if k + 1 < len(entries) else total
+        if end < start:
+            continue
+        body = join_pages(start, end)
+        if not body:
+            continue
+        chapters.append((title, body, span(start, end)))
+
+    final: list[tuple[str, str, str]] = []
+    for title, body, pages_str in chapters:
+        if len(body) <= max_chars:
+            final.append((title, body, pages_str))
+            continue
+        buf, size, part = [], 0, 1
+        for p in body.split("\n\n"):
+            buf.append(p)
+            size += len(p)
+            if size >= max_chars * 0.7:
+                final.append((f"{title}・{part}", "\n\n".join(buf), pages_str))
+                buf, size, part = [], 0, part + 1
+        if buf:
+            final.append(
+                (
+                    f"{title}・{part}" if part > 1 else title,
+                    "\n\n".join(buf),
+                    pages_str,
+                )
+            )
+    return final
+
+
 def safe_name(s: str, limit: int = 40) -> str:
     s = re.sub(r'[\\/:*?"<>|\r\n\t]', " ", s).strip()
     s = re.sub(r"\s+", "_", s)
@@ -500,6 +672,9 @@ def cmd_ingest(args):
     text = clean_text(raw)
     if ext in PDF_LIKE:
         text = merge_lines(text)
+    # PDF 提取器附带的切章数据只在本次入库使用，不写进元数据。
+    outline = info.pop("_outline", None)
+    page_texts = info.pop("_page_texts", None)
 
     warnings = []
     if info.get("scanned"):
@@ -509,7 +684,17 @@ def cmd_ingest(args):
     if len(text) < 500:
         warnings.append("提取到的文字极少，检查是否加密 / 图片版 / 提取失败")
 
-    chapters = split_chapters(text, min_chars=args.min_chars, max_chars=args.max_chars)
+    page_ranges: list[str] | None = None
+    chapters: list[tuple[str, str]] | None = None
+    if ext == ".pdf" and outline and page_texts:
+        bookmarked = split_pdf_chapters(
+            page_texts, outline, min_chars=args.min_chars, max_chars=args.max_chars
+        )
+        if bookmarked:
+            chapters = [(t, b) for t, b, _ in bookmarked]
+            page_ranges = [p for _, _, p in bookmarked]
+    if chapters is None:
+        chapters = split_chapters(text, min_chars=args.min_chars, max_chars=args.max_chars)
     chapters = polish_titles(chapters)
     title = safe_name(src.stem)
     out = Path(args.out) / title
@@ -522,7 +707,10 @@ def cmd_ingest(args):
     for i, (ctitle, body) in enumerate(chapters, 1):
         fname = f"{i:02d}_{safe_name(ctitle)}.md"
         (chdir / fname).write_text(f"# {ctitle}\n\n{body}\n", encoding="utf-8")
-        index.append({"no": i, "title": ctitle, "file": fname, "chars": len(body)})
+        entry = {"no": i, "title": ctitle, "file": fname, "chars": len(body)}
+        if page_ranges is not None:
+            entry["pages"] = page_ranges[i - 1]
+        index.append(entry)
 
     meta = {
         "source": str(src),
@@ -566,15 +754,22 @@ def cmd_toc(args):
     meta = load_meta(Path(args.book))
     print(f"{meta['book']}  ·  {meta['chars']:,} 字  ·  {meta['chapters']} 章\n")
     for c in meta["toc"]:
-        print(f"{c['no']:>3}. {c['title'][:50]:<52} {c['chars']:>8,}  {c['file']}")
+        pages = c.get("pages")
+        suffix = f"  第 {pages} 页" if pages else ""
+        print(f"{c['no']:>3}. {c['title'][:50]:<52} {c['chars']:>8,}  {c['file']}{suffix}")
 
 
 def cmd_stat(args):
     meta = load_meta(Path(args.book))
     chars = [c["chars"] for c in meta["toc"]] or [0]
+    info = meta["extract"]
     print(f"书名   {meta['book']}")
     print(f"来源   {meta['source']}")
-    print(f"格式   {meta['format']}  ({meta['extract'].get('extractor')})")
+    print(f"格式   {meta['format']}  ({info.get('extractor')})")
+    if "outline_entries" in info:
+        print(f"书签   {info['outline_entries']} 条")
+    if "two_column_pages" in info:
+        print(f"双栏页 {info['two_column_pages']} 页")
     print(f"字数   {meta['chars']:,}   章数 {meta['chapters']}")
     print(f"最长   {max(chars):,} 字   最短 {min(chars):,} 字   中位 {sorted(chars)[len(chars)//2]:,} 字")
     print(f"约合   {round(meta['chars'] * 0.7 / 1000)}k–{round(meta['chars'] * 1.0 / 1000)}k tokens（中文粗估）")

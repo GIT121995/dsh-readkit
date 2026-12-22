@@ -299,6 +299,7 @@ window.__ModuleLoader__.load({
         'shelf.empty': '书库是空的。点右上角“添加书籍”导入一本。',
         'shelf.loading': '读取书库…',
         'book.chapters': '章',
+        'chapter.pages': '第 {pages} 页',
         'reader.back': '← 目录',
         'reader.loading': '读取原文…',
         'reader.prev': '上一章',
@@ -460,6 +461,7 @@ window.__ModuleLoader__.load({
         'shelf.empty': 'The library is empty. Use Add book above to import one.',
         'shelf.loading': 'Loading library…',
         'book.chapters': 'chapters',
+        'chapter.pages': 'p. {pages}',
         'reader.back': '← Contents',
         'reader.loading': 'Loading text…',
         'reader.prev': 'Previous',
@@ -1673,6 +1675,7 @@ window.__ModuleLoader__.load({
           bookTitle: book?.title ?? id,
           chapterTitle: current?.title ?? '',
           chapterChars: current?.chars ?? 0,
+          chapterPages: current?.pages ?? '',
           workspaceId,
           library,
           askAI,
@@ -1821,13 +1824,19 @@ window.__ModuleLoader__.load({
               }, '🖼')
             : null,
           h('span', { style: styles.meta }, String(item.chars)),
+          item.pages
+            ? h('span', {
+                'data-readkit-chapter-pages': '',
+                style: styles.meta,
+              }, fill(t('chapter.pages'), { pages: item.pages }))
+            : null,
         ))),
       )
     }
 
     /** 阅读器：一章原文 / 译文三模式，可切上下章、加书签、搜索定位，并新开对话让 AI 帮读、翻译或做插图本。 */
     function Reader({
-      id, no, t, onBack, bookTitle, chapterTitle, chapterChars,
+      id, no, t, onBack, bookTitle, chapterTitle, chapterChars, chapterPages,
       workspaceId, library, askAI, prevChapter, nextChapter, chapterPosition, onSwitch,
       jump, bookmarked, onBookmarkAdded, onBookmarkRemoved,
     }) {
@@ -2807,6 +2816,12 @@ window.__ModuleLoader__.load({
             title,
             style: { ...styles.title, color: 'var(--dsw-alias-label-secondary, #555)' },
           }, title),
+          chapterPages
+            ? h('span', {
+                'data-readkit-chapter-pages': '',
+                style: styles.meta,
+              }, fill(t('chapter.pages'), { pages: chapterPages }))
+            : null,
           safeMode === 'original' && !viewing && !studyOpen
             ? h('button', {
                 type: 'button',

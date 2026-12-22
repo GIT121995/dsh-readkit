@@ -40,7 +40,7 @@ python readkit.py next "library/书名"
 | 格式 | 提取器 | 说明 |
 |---|---|---|
 | `.epub` | 直接解析 spine | 章节边界最准，首选 |
-| `.pdf` | PyMuPDF | 自动去页眉页脚；扫描版会报警 |
+| `.pdf` | PyMuPDF | 文本层提取；书签切章并记录来源页码；双栏先左后右；自动去页眉页脚；扫描版会报警 |
 | `.docx` | python-docx + XML 兜底 | 表格、文本框都能拿到 |
 | `.txt` `.md` | 自动识别编码 | utf-8 / gb18030 / big5 |
 | `.html` `.htm` | BeautifulSoup | |
@@ -51,7 +51,7 @@ python readkit.py next "library/书名"
 | 命令 | 作用 |
 |---|---|
 | `ingest <文件> [--out library] [--min-chars 800]` | 提取 + 切章 + 出统计 |
-| `toc <书>` | 列章节和字数 |
+| `toc <书>` | 列章节、字数与来源页码（PDF 书签章节） |
 | `stat <书>` | 字数、章数、token 估算、警告 |
 | `search <书> "正则" [-C 2] [--max 40]` | **全书检索，带上下文** |
 | `show <书> <章号\|标题片段> [--head N] [--lang zh]` | 打印一章（可截断）；`--lang zh` 打印该章就绪译文，无译文时报错 |
@@ -75,7 +75,7 @@ python readkit.py next "library/书名"
 
 ```
 library/<书名>/
-  00_meta.json        # 来源、字数、章节表、警告
+  00_meta.json        # 来源、字数、章节表（PDF 书签章节带 pages 来源页段）、警告
   chapters/
     01_前言.md
     02_第一章_记忆术的基础.md
@@ -218,6 +218,13 @@ python readkit.py illustrate list library/书名
 
 面向 Agent 的流程、视觉一致性与安全边界，见 [illustrate/SKILL.md](illustrate/SKILL.md)。
 
+## PDF 切章、来源页码与双栏顺序
+
+- **文本层**：文字型 PDF 用 PyMuPDF 文本层提取，自动清理页眉页脚。
+- **书签切章**：有可用书签/目录时，按书签层级切章——取最浅且至少含 2 条有效书签的层级，取每个书签起始页到下一书签前一页为章节；首个书签前的正文足够长时作为「前言」。无可用书签时回退到原有标题/长度切章规则。
+- **来源页码**：书签切出的章节在 `00_meta.json` 的 `toc[]` 中带 `pages` 字段（1 基 PDF 物理页，形如 `"12-30"`）；`readkit toc`、面板目录和阅读器顶部都显示来源页码。
+- **双栏阅读顺序**：双栏页面按「先左栏、后右栏、栏内自上而下」整理；单栏页面保持原顺序。
+
 ## 扫描版 PDF：不做 OCR
 
 ```powershell
@@ -242,7 +249,6 @@ python readkit.py render "扫描版.pdf" --pages 1-14
 ## 调参
 
 - **切章太碎/太粗**：`ingest --min-chars 400` 合并更积极；`--max-chars 20000` 让每章更小（便于一次读一章）。
-- **PDF 双栏串行**：PyMuPDF 按块输出，串行时改用 `page.get_text("blocks")` 排序——需要时我改。
 - **公式/图表丢失**：纯文本提取拿不到图。技术书建议保留原 PDF，看图和公式时回原文对照。
 
 ## 设计原则

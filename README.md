@@ -40,13 +40,15 @@ When installed via npm, the plugin package directory may be replaced during upgr
 | action | Purpose |
 |---|---|
 | `ingest` | Ingest and split into chapters: PDF / EPUB / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2 |
-| `toc` / `stat` | List chapters, word count and token estimate |
+| `toc` / `stat` | List chapters and source pages (bookmark chapters in PDFs), word count and token estimate |
 | `search` | Full-book regular expression search, returning **the original text + chapter + line number** |
 | `show` | Print one chapter (truncated to 8000 characters by default); optional `lang: "zh"` reads that chapter's ready translation, and raises an error instead of falling back to the original when no translation exists |
 | `progress` / `next` | Where you are and which chapter is next |
 | `feynman` | Generate a Feynman explanation draft template (three prohibitions + acceptance criteria) |
 
 **`readkit_pages`** — renders scanned PDFs to PNG and returns absolute image paths so the model can transcribe by viewing the images directly. **No OCR**: tables, table-of-contents hierarchy and layout are all preserved.
+
+**PDF support** — Text PDFs are extracted from the PyMuPDF text layer. When bookmarks/outline entries are available, chapters follow the bookmark hierarchy (the shallowest level with at least two valid entries); otherwise ingestion falls back to the heading/length splitter. Bookmark chapters record a 1-based physical page range (for example `12-30`), shown as source pages in the table of contents, at the top of the reader, and in `readkit toc`. Two-column pages are ordered left column then right column. Scanned PDFs do not use local OCR; `readkit_pages` still renders page PNGs for a multimodal model.
 
 **`readkit_translate`** — translates a foreign-language chapter into Simplified Chinese, aligns it by paragraph and writes it to disk (parameters: `action`, `book`, `chapter`, `file`, `glossaryFile`):
 
@@ -71,8 +73,8 @@ Both tools invoke the built-in engine and return JSON text consistent with `read
 After refreshing the page, a "Reading library" card appears in the right sidebar. Click it to see:
 
 - **Shelf**: one row per book, showing `read/total chapters` and a progress bar
-- **Table of contents**: click a book title to expand chapters; ✅/⬜ marks read status and the word count is on the right
-- **Original text**: click a chapter to read it directly in the panel — **it does not go through the model, does not consume context, and does not spend tokens**
+- **Table of contents**: click a book title to expand chapters; ✅/⬜ marks read status and the word count is on the right; PDF bookmark chapters also show their source pages (for example "p. 12-30")
+- **Original text**: click a chapter to read it directly in the panel — **it does not go through the model, does not consume context, and does not spend tokens**; PDF bookmark chapters show their source pages at the top of the reader
 - **Previous / next chapter**: switch buttons are provided at both the top and the end of a chapter; the buttons are automatically disabled at the first/last chapter
 - **Bookmarks**: add/remove a bookmark for the current chapter in one click in the reader (records the reading position); the table-of-contents view lists bookmarks, and clicking one jumps back to the corresponding chapter and position
 - **Full-book search and jump**: enter keywords in the table-of-contents view to search the whole book; results carry chapter, line number and context; clicking a result opens that chapter and scrolls to and highlights the matched text. Chapter text is cached in memory after a book is first opened, so repeated searches only scan memory
