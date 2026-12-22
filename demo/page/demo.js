@@ -36,7 +36,12 @@
         {
           label: '英文原章',
           title: '英文原章',
-          body: '第 1 章《{chapterTitle}》——真实阅读面板；双击英文词即可查词。',
+          body: '第 1 章《{chapterTitle}》——分段正确，顶部固定「问问 AI」与插图本入口；双击英文词即可查词。',
+        },
+        {
+          label: '阅读外观',
+          title: '阅读外观',
+          body: '顶栏「外观」切换纸黄、白色、夜间、绿色四套背景，并可调 5 档字号与段落间距；整块面板一起跟随。',
         },
         {
           label: '中文译文',
@@ -51,12 +56,12 @@
         {
           label: '中英混读',
           title: '中英混读',
-          body: '等级 {level} · 比例 {ratio}%：中混英与英混中双向切换，离线也能流畅展示。',
+          body: '等级 {level} · 比例 {ratio}%：在阅读器里切到中混英 / 英混中并生成缓存结果，双向对照保留在同一个面板。',
         },
         {
           label: '原创插图本',
           title: '原创插图本',
-          body: '章节内置原创 SVG 插图本，在阅读面板里直接翻阅。',
+          body: '顶部「看插图本」在原面板内打开原创 SVG 版本，不需要离开阅读。',
         },
         {
           label: '开始使用',
@@ -84,7 +89,12 @@
         {
           label: 'English chapter',
           title: 'English chapter',
-          body: 'Chapter 1, “{chapterTitle}” — the real reader panel. Double-click any English word to look it up.',
+          body: 'Chapter 1, “{chapterTitle}” — correctly segmented paragraphs, with Ask AI and the illustrated edition fixed at the top. Double-click any English word to look it up.',
+        },
+        {
+          label: 'Reading appearance',
+          title: 'Reading appearance',
+          body: 'The top-bar Appearance popover switches the whole panel between paper, white, night and green, with five text sizes and five paragraph gaps.',
         },
         {
           label: 'Chinese translation',
@@ -99,12 +109,12 @@
         {
           label: 'Mixed reading',
           title: 'Mixed reading',
-          body: 'Level {level}, {ratio}%: Chinese-English and English-Chinese directions, switching smoothly with cached results.',
+          body: 'Level {level}, {ratio}%: generate mixed Chinese-English and English-Chinese results from the reader’s mode rail, cached and kept in the same panel.',
         },
         {
           label: 'Illustrated edition',
           title: 'Illustrated edition',
-          body: 'An original SVG illustrated edition, opened right inside the reader panel.',
+          body: 'View illustrated edition at the top opens the original SVG edition right inside the reader panel.',
         },
         {
           label: 'Try it yourself',
@@ -163,7 +173,7 @@
     if (window.console && console.error) console.error(error);
   }
 
-  // Find a word in the real reader's original-text <pre>, select it, scroll it
+  // Find a word in the real reader's original-text body, select it, scroll it
   // into view and dispatch the same dblclick event a user would produce.
   function selectWord(rawWord) {
     var word = String(rawWord || '').trim();

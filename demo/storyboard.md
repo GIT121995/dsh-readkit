@@ -2,14 +2,14 @@
 
 这份分镜对应仓库里的两版演示动画：
 
-- `media/readkit-demo.zh.gif`：中文界面 + 中文字幕；
-- `media/readkit-demo.en.gif`：English UI + English captions。
+- `media/readkit-demo.zh.gif`：中文界面 + 中文字幕；1200×720，66 帧，约 26.6 秒，5.03 MB；
+- `media/readkit-demo.en.gif`：English UI + English captions；1200×720，65 帧，约 26.3 秒，4.92 MB。
 
-两版都使用同一套演示书和预生成内容，画布 1200×720；中文版约 13.66 秒，英文版约 13.97 秒。当前编码器逐帧写完整画布（不做透明增量），避免停留帧残留上一场景的旧像素。
+两版都使用同一套演示书和预生成内容，并把阅读器的**六模式 rail、顶部动作区、外观弹层、学习表单**和**正文分段**展示出来。当前编码器逐帧写完整画布（不做透明增量），避免停留帧残留上一场景的旧像素。
 
 ## 展示方式
 
-- 左侧是**真实的 readkit 插件面板**：由仓库的 `client.js` 渲染，走真实的 `index.js` / `learning.js` 宿主路由；阅读器、查词卡、学习视图和插图本 iframe 都来自插件本身。
+- 左侧是**真实的 readkit 插件面板**：由仓库的 `client.js` 渲染，走真实的 `index.js` / `learning.js` 宿主路由；阅读器、外观弹层、查词卡、学习结果和插图本 iframe 都来自插件本身。
 - 右侧是演示壳的讲解栏，顶部有 `readkit` 品牌条和“离线演示 · 预生成缓存 / Offline demo · pre-generated cache”标识。
 - 这不是 DSH 整个窗口的录屏，而是一个干净的展示壳；不出现真实 DSH 会话、用户名、路径、浏览器标签或系统任务栏。
 - 演示只用 `demo/library/clockkeeper` 的临时副本和 fake DSH 服务；LLM/TTS 不调用真实模型，点击操作全部命中预生成缓存。
@@ -22,19 +22,20 @@
 - 词本示例卡：`dusk`、`apprentice`、`hairspring`。
 - 故事与插图来自仓库自有的 `readkit/illustrate/templates/example.html`（原创短篇《守钟人的黄昏》），不是用户书库或第三方版权内容。
 
-## 七步分镜
+## 八步分镜
 
-| # | 时间（约） | 中文标题 / English title | 画面与动作 |
+| # | 时间（约，中文版） | 中文标题 / English title | 画面与动作 |
 |---|---|---|---|
-| 01 | 0–0.98s | 打开演示书 / Open the demo book | 右侧栏展示 demo 书库；左侧真实面板列出 *The Clockkeeper's Dusk*，打开这本书。 |
-| 02 | 0.98–3.12s | 英文原章 / English chapter | 打开第 1 章，左侧进入真实阅读器，原文逐段显示；顶部保留“离线演示 · 预生成缓存”。 |
-| 03 | 3.12–4.30s | 中文译文 / Chinese translation | 切到“纯中文翻译”模式，左侧显示 6 段对齐译文《钟楼上的黄昏》。 |
-| 04 | 4.30–6.44s | 双击查词 / Double-click pendulum | 回到英文并通过真实阅读器选中 `pendulum`；词卡弹出，展示音标、释义、例句（英文版附对应中文翻译）、记忆法和“加入生词本”。中文版释义为中文，英文版为英文。 |
-| 05 | 6.44–10.03s | 中英混读 / Mixed reading | 打开学习视图，选择 mixed、等级 B1、比例 12%；先后展示 **中混英（zh-en）** 与 **英混中（en-zh）** 两个方向的缓存结果与替换标记。 |
-| 06 | 10.03–12.08s | 原创插图本 / Illustrated edition | 在阅读面板内打开 `01-v1` 插图本 iframe，滚动到原创钟楼封面 SVG，展示暖纸底色与 Art Deco 剪影。 |
-| 07 | 12.08–13.66s | 开始使用 / Try it yourself | 结束卡：`readkit`、“读一本书，查一个词，学会一门语言。”、安装命令 `dsh plugin --profile web add dsh-readkit`、GitHub 仓库地址与本地优先/功能标签。 |
+| 01 | 0–1.0s | 打开演示书 / Open the demo book | 右侧栏展示 demo 书库；左侧真实面板列出 *The Clockkeeper's Dusk*，打开这本书。 |
+| 02 | 1.0–3.2s | 英文原章 / English chapter | 打开第 1 章，进入真实阅读器：源文件空行块各自成段，模式 rail 下方固定「问问 AI」「看插图本」和刷新，右上角有外观入口。 |
+| 03 | 3.2–13.9s | 阅读外观 / Reading appearance | 打开顶栏「外观」：弹层展示纸黄、白色、夜间、绿色四套背景和 5 档字号/5 档段落间距；依次应用白色、绿色、夜间，再回到纸黄，调大字号与段距后再恢复。 |
+| 04 | 13.9–15.1s | 中文译文 / Chinese translation | 切到「纯中文」模式，左侧显示 6 段对齐译文《钟楼上的黄昏》。 |
+| 05 | 15.1–17.3s | 双击查词 / Double-click pendulum | 回到英文并通过真实阅读器选中 `pendulum`；词卡弹出，展示音标、释义、例句（英文版附对应中文翻译）、记忆法和“加入生词本”。 |
+| 06 | 17.3–21.1s | 中英混读 / Mixed reading | 在六模式 rail 选择中混英 / 英混中，阅读器内显示等级 B1、比例 12% 与学习表单；生成缓存结果并切换两个方向，展示替换标记。 |
+| 07 | 21.1–23.3s | 原创插图本 / Illustrated edition | 从顶部动作区点「看插图本」，在阅读面板内打开 `01-v1` 插图本 iframe，滚动到原创钟楼封面 SVG，展示暖纸底色与 Art Deco 剪影。 |
+| 08 | 23.3–26.6s | 开始使用 / Try it yourself | 结束卡：`readkit`、“读一本书，查一个词，学会一门语言。”、安装命令 `dsh plugin --profile web add dsh-readkit`、GitHub 仓库地址与本地优先/功能标签。 |
 
-时间按中文版的实际字幕切换点；两版时长接近（中文 13.66 s / 英文 13.97 s），英文版各场景起止略有 ±0.4s 差异。两版都从“书架”开始，首帧即可读到演示主题，末帧给出安装入口。
+时间按中文版的大致字幕切换点；英文版总长约 26.3 秒，各段起止与帧数（65 帧）略有差异。两版都从“书架”开始，首帧即可读到演示主题，末帧给出安装入口。外观步骤只在这个临时浏览器上下文里切换，不会写入真实书库；进入后续步骤前会回到纸黄和标准字号/段距。
 
 ## 画面字幕与标识（实际文案）
 
@@ -43,11 +44,12 @@
 - 步骤标题（中 / 英）：
   1. `打开演示书` / `Open the demo book`
   2. `英文原章` / `English chapter`
-  3. `中文译文` / `Chinese translation`
-  4. `双击 pendulum` / `Double-click pendulum`
-  5. `中英混读` / `Mixed reading`
-  6. `原创插图本` / `Illustrated edition`
-  7. `开始使用` / `Try it yourself`
+  3. `阅读外观` / `Reading appearance`
+  4. `中文译文` / `Chinese translation`
+  5. `双击 pendulum` / `Double-click pendulum`
+  6. `中英混读` / `Mixed reading`
+  7. `原创插图本` / `Illustrated edition`
+  8. `开始使用` / `Try it yourself`
 - 完整步骤说明与结束卡副标题可在 `page/demo.js` 的 `COPY` 中查看；两版 API 交互一致，只是界面语言、字幕语言和 layout 换行不同。
 
 ## 隐私检查清单

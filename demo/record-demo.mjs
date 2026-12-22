@@ -495,17 +495,55 @@ async function recordLocale({ browser, origin, locale, info, fakeState, evidence
     await hold(950)
     await snapshot('03-original')
 
-    // 4. Chinese translation mode.
-    await click(page.locator('[data-readkit-mode="zh"]'))
-    await page.waitForSelector('[data-readkit-zh-only]', { timeout: 15_000 })
+    // 3. Reading appearance: the whole panel follows paper/white/green/night,
+    // and the same popover changes text size and paragraph gap.
     await setStep(2)
+    await hold(200)
+    const openAppearance = async () => {
+      await click(page.locator('[data-readkit-appearance-menu]'))
+      await page.waitForSelector('[data-readkit-appearance-popover]', { timeout: 10_000 })
+    }
+    await openAppearance()
+    await hold(400)
+    await snapshot('04-appearance-menu')
+    for (const [index, theme] of ['white', 'green', 'night', 'paper'].entries()) {
+      if (index > 0) {
+        await openAppearance()
+        await hold(80)
+      }
+      await click(page.locator(`[data-readkit-theme-option="${theme}"]`))
+      await page.waitForFunction(
+        (value) => document.querySelector('[data-readkit-panel]')?.getAttribute('data-readkit-theme') === value,
+        theme,
+        { timeout: 10_000 },
+      )
+      await hold(theme === 'paper' ? 200 : 320)
+      await snapshot(`05-appearance-${theme}`)
+    }
+    await openAppearance()
+    await hold(100)
+    await click(page.locator('[data-readkit-font-size="larger"]'))
+    await click(page.locator('[data-readkit-paragraph-spacing="larger"]'))
+    await hold(500)
+    await snapshot('06-appearance-type')
+    await click(page.locator('[data-readkit-font-size="smaller"]'))
+    await click(page.locator('[data-readkit-paragraph-spacing="smaller"]'))
+    await hold(160)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-readkit-appearance-popover]', { state: 'detached', timeout: 10_000 })
+    await hold(220)
+
+    // 4. Chinese translation mode.
+    await click(page.locator('[data-readkit-reading-mode="zh"]'))
+    await page.waitForSelector('[data-readkit-zh-only]', { timeout: 15_000 })
+    await setStep(3)
     await hold(1050)
-    await snapshot('04-translation')
+    await snapshot('07-translation')
 
     // 5. Back to English, double-click the lookup word -> cached word card.
-    await click(page.locator('[data-readkit-mode="original"]'))
+    await click(page.locator('[data-readkit-reading-mode="original"]'))
     await page.waitForSelector('[data-readkit-original-text]', { timeout: 15_000 })
-    await setStep(3)
+    await setStep(4)
     await hold(350)
     const selected = await page.evaluate((word) => window.__demo.selectWord(word), info.lookupWord)
     if (!selected || !selected.ok) {
@@ -513,29 +551,34 @@ async function recordLocale({ browser, origin, locale, info, fakeState, evidence
     }
     await page.waitForSelector('[data-readkit-lookup-meaning]', { timeout: 15_000 })
     await hold(1450)
-    await snapshot('05-lookup')
+    await snapshot('08-lookup')
 
-    // 6. Learning view: mixed reading in both directions, cached.
+    // 6. Mixed reading from the six-mode rail, in both directions, cached.
     await click(page.locator('[data-readkit-lookup-close]'))
     await page.waitForSelector('[data-readkit-lookup]', { state: 'detached', timeout: 10_000 })
-    await click(page.locator('[data-readkit-study-open]'))
+    const firstMode = info.mixedDirection === 'en-zh' ? 'mixed-en-zh' : 'mixed-zh-en'
+    const secondMode = firstMode === 'mixed-zh-en' ? 'mixed-en-zh' : 'mixed-zh-en'
+    await click(page.locator(`[data-readkit-reading-mode="${firstMode}"]`))
     await page.waitForSelector('[data-readkit-study]', { timeout: 15_000 })
     await page.waitForSelector('[data-readkit-study-generate]:not([disabled])', { timeout: 15_000 })
-    await setStep(4)
-    await click(page.locator('[data-readkit-study-mode="mixed"]'))
-    await hold(180)
-
-    const firstDirection = info.mixedDirection
-    const secondDirection = firstDirection === 'zh-en' ? 'en-zh' : 'zh-en'
-    await click(page.locator(`[data-readkit-study-direction="${firstDirection}"]`))
-    await hold(160)
+    await setStep(5)
+    await page.locator('[data-readkit-study-level]').selectOption(info.level)
+    await page.locator('[data-readkit-study-ratio]').evaluate((element, value) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(element, String(value))
+      element.dispatchEvent(new Event('input', { bubbles: true }))
+      element.dispatchEvent(new Event('change', { bubbles: true }))
+    }, info.ratio)
+    await hold(250)
     await click(page.locator('[data-readkit-study-generate]'))
     await page.waitForSelector('[data-readkit-study-body]', { timeout: 15_000 })
     await hold(900)
-    await snapshot('06-mixed-first')
+    await snapshot('09-mixed-first')
 
     const bodyBefore = await page.locator('[data-readkit-study-body]').innerText()
-    await click(page.locator(`[data-readkit-study-direction="${secondDirection}"]`))
+    await click(page.locator(`[data-readkit-reading-mode="${secondMode}"]`))
+    await page.waitForSelector('[data-readkit-study-body]', { state: 'detached', timeout: 10_000 })
+    await page.waitForSelector('[data-readkit-study-generate]:not([disabled])', { timeout: 15_000 })
     await hold(160)
     await click(page.locator('[data-readkit-study-generate]'))
     await page.waitForFunction(
@@ -547,13 +590,13 @@ async function recordLocale({ browser, origin, locale, info, fakeState, evidence
       { timeout: 15_000 },
     )
     await hold(1000)
-    await snapshot('07-mixed-second')
+    await snapshot('10-mixed-second')
 
     // 7. Illustrated edition inside the reader panel.
-    await click(page.locator('[data-readkit-study-close]'))
+    await click(page.locator('[data-readkit-reading-mode="original"]'))
     await page.waitForSelector('[data-readkit-study]', { state: 'detached', timeout: 10_000 })
     await page.waitForSelector('[data-readkit-open-illustration]', { timeout: 15_000 })
-    await setStep(5)
+    await setStep(6)
     await hold(250)
     await click(page.locator('[data-readkit-open-illustration]'))
     await page.waitForSelector('[data-readkit-illustration-frame]', { timeout: 15_000 })
@@ -572,13 +615,13 @@ async function recordLocale({ browser, origin, locale, info, fakeState, evidence
       }).catch(() => {})
     }
     await hold(1500)
-    await snapshot('08-illustration')
+    await snapshot('11-illustration')
 
     // 8. End card.
-    await setStep(6)
+    await setStep(7)
     await page.evaluate(() => window.__demo.showEndCard(true))
     await hold(1600)
-    await snapshot('09-end')
+    await snapshot('12-end')
 
     const streamDuring = fakeState.streamCalls - streamBefore
     const ttsDuring = fakeState.synthesizeCalls - ttsBefore

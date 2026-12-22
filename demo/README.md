@@ -10,7 +10,7 @@
 | `library/.readkit/` | 预生成学习缓存（查词与 annotate/mixed 生成）和示例词本 |
 | `demo.json` | 录制约定（bookId、章号、查词词、等级、比例、插图本版本） |
 | `media/` | 中英两版 GIF 与首帧海报 PNG |
-| `storyboard.md` | 七步分镜、字幕、时间与隐私检查清单 |
+| `storyboard.md` | 八步分镜、字幕、时间与隐私检查清单 |
 | `page/` | 演示展示壳：真实插件面板 + 步骤字幕 + 结束卡 |
 | `harness/` | fake DSH 服务、宿主 API bridge、PNG/GIF 编码辅助 |
 | `vendor/` | 录制用的 React、gifenc 与许可证说明（非插件运行依赖） |
@@ -64,7 +64,7 @@ node demo/record-demo.mjs --help
 
 **真实的部分**
 
-- `client.js` 渲染的右侧栏读书库面板：书架、阅读器、中文译文切换、查词卡、学习/混读视图、插图本 iframe。
+- `client.js` 渲染的右侧栏读书库面板：书架、阅读器（六模式 rail、顶部动作区、外观弹层）、中文译文切换、查词卡、学习/混读表单、插图本 iframe。
 - 仓库的 `index.js` / `learning.js` 宿主路由与文件读取。
 - `demo/library/clockkeeper` 里的书、译文、插图本与缓存键。
 
@@ -85,11 +85,11 @@ node demo/record-demo.mjs --help
 
 | 文件 | 说明 |
 |---|---|
-| `media/readkit-demo.zh.gif` | 中文 UI + 中文字幕；1200×720，48 帧，13.66 s，3,292,896 B（3.14 MB） |
-| `media/readkit-demo.en.gif` | English UI + English captions；1200×720，47 帧，13.97 s，3,042,119 B（2.90 MB） |
+| `media/readkit-demo.zh.gif` | 中文 UI + 中文字幕；1200×720，66 帧，26.6 s，5,270,138 B（5.03 MB） |
+| `media/readkit-demo.en.gif` | English UI + English captions；1200×720，65 帧，26.3 s，5,154,854 B（4.92 MB） |
 | `media/readkit-demo.zh.png` / `.en.png` | 首帧海报（可作为封面图） |
 
-当前成片中文版约 13.66 秒，英文版约 13.97 秒。编码器现在对每个 distinct 帧写完整帧 + 每帧 256 色调色板，不再使用透明增量帧；这消除了停留帧里上一场景的旧像素残影，代价是两版各约 2.9–3.1 MB（此前透明增量版约 0.5 MB）。重新录制时编码器/调色板或布局可能带来少量字节和时长变化，以实际输出为准。分镜和字幕见 `storyboard.md`。
+当前成片中文版约 26.6 秒，英文版约 26.3 秒；比旧版多了「阅读外观」四套背景（纸黄、白色、绿色、夜间）的实际切换与字号/段距展示，并改用新的六模式 rail、学习表单、顶部动作区和插图本入口。编码器现在对每个 distinct 帧写完整帧 + 每帧 256 色调色板，不再使用透明增量帧；这消除了停留帧里上一场景的旧像素残影，代价是两版各约 4.9–5.3 MB。重新录制时编码器/调色板或布局可能带来少量字节和时长变化，以实际输出为准。分镜和字幕见 `storyboard.md`。
 
 ## 隐私与维护
 
@@ -101,16 +101,16 @@ node demo/record-demo.mjs --help
 
 ## 主 README 嵌入
 
-主 [README.md](../README.md) 已嵌入英文版 GIF，主 [README.zh.md](../README.zh.md) 已嵌入中文版 GIF，位置在开头的一句话简介之后。两处使用 Markdown 图片语法指向 jsDelivr CDN 的绝对地址；GitHub 会把外部图片重写为自己的 Camo 代理地址，因此即使 `raw.githubusercontent.com` 被当前网络拦截、jsDelivr 直连受限，GitHub 页面仍能显示（本机已实测 Camo 返回与本地同字节的 GIF）。若以后移动媒体路径或更换图床，需要同步两处 README。npm 页面渲染 Markdown 图片时不经过 GitHub Camo；若用户网络同时拦截 jsDelivr，npm 页可能看不到图，当前优先保证 GitHub 展示。当前图片 URL 固定到 `v0.5.0`（与对应 release tag 一致），避免命中旧缓存；下次更新 GIF 时要同步修改这里的 tag。当前嵌入代码：
+主 [README.md](../README.md) 已嵌入英文版 GIF，主 [README.zh.md](../README.zh.md) 已嵌入中文版 GIF，位置在开头的一句话简介之后。两处使用 Markdown 图片语法指向 jsDelivr CDN 的绝对地址；GitHub 会把外部图片重写为自己的 Camo 代理地址，因此即使 `raw.githubusercontent.com` 被当前网络拦截、jsDelivr 直连受限，GitHub 页面仍能显示（本机已实测 Camo 返回与本地同字节的 GIF）。若以后移动媒体路径或更换图床，需要同步两处 README。npm 页面渲染 Markdown 图片时不经过 GitHub Camo；若用户网络同时拦截 jsDelivr，npm 页可能看不到图，当前优先保证 GitHub 展示。当前图片 URL 固定到 `v0.5.1`（与对应 release tag 一致），避免命中旧缓存；下次更新 GIF 时要同步修改这里的 tag。当前嵌入代码：
 
 英文 `README.md`：
 
 ```md
-![dsh-readkit demo: read a book, look up a word, learn with mixed reading and an illustrated edition](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.5.0/demo/media/readkit-demo.en.gif)
+![dsh-readkit demo: open the reading library, switch the Appearance themes, look up a word, learn with mixed reading and an illustrated edition](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.5.1/demo/media/readkit-demo.en.gif)
 ```
 
 中文 `README.zh.md`：
 
 ```md
-![dsh-readkit 演示：读一本书，查词，双向混读，看插图本](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.5.0/demo/media/readkit-demo.zh.gif)
+![dsh-readkit 演示：打开读书库，切换外观主题，查词、混读并查看插图本](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.5.1/demo/media/readkit-demo.zh.gif)
 ```

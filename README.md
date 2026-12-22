@@ -8,9 +8,7 @@
 
 Turn books into **searchable chapters** and read them with the Feynman method — not letting the AI read the whole book and summarize it for you.
 
-![dsh-readkit demo: read a book, look up a word, learn with mixed reading and an illustrated edition](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.5.0/demo/media/readkit-demo.en.gif)
-
-> The demo GIF above was recorded with the previous panel layout; the 0.5.0 reading workspace and Appearance controls are described below.
+![dsh-readkit demo: open the reading library, switch the Appearance themes, look up a word, learn with mixed reading and an illustrated edition](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.5.1/demo/media/readkit-demo.en.gif)
 
 Beyond reading the original text, you can translate a foreign-language chapter into Simplified Chinese directly inside the same Reading library panel (original / parallel / Chinese-only), make an illustrated edition, or ask AI about the current chapter. The reader exposes six first-class modes — original, parallel, Chinese-only, mixed Chinese-English, mixed English-Chinese and word annotations — in a warm paper serif layout, with an Appearance control (paper default, white, night or green; five text sizes and five paragraph gaps) and one-click immersive full screen. You can still have the Agent translate or illustrate a chapter in the conversation with the runtime skills. The learning layer can also generate word glosses or mixed reading, and manage vocabulary with a wordbook, FSRS review and Anki/CSV export.
 
@@ -263,7 +261,6 @@ The new commands output JSON to stdout.
 - When the original changes (re-ingested or manually edited), translations/illustrated editions are marked stale (`stale`) and must be re-translated or redone and republished; each regeneration of an illustrated edition opens a new edition while old editions are kept.
 - Bookmarks and search are still located by the original text; the bookmark button is hidden in translation mode, and a search hit switches back to original mode.
 - Reading appearance (background, text size, paragraph gap) is kept in this browser's localStorage and is not synced across devices/accounts; clearing site storage returns to the default paper ground and standard size. Paragraphs follow the source blank-line blocks and the source text is not rewritten; very short blocks may become separate paragraphs.
-- The README demo GIFs still show the previous panel layout; the current ground themes, top action bar, type/gap controls and paragraph splitting are as described above.
 - The learning layer supports single chapters only: word glosses and Mixed English-Chinese (英混中) need a non-Chinese original chapter; Mixed Chinese-English (中混英) needs a ready Chinese translation of the chapter or a Chinese original book; there is no pre-generation and no background polling — generation and lookup happen only on user action. Real DSH models have been verified; pronunciation falls back to browser speech when `textToSpeech` is unavailable; automated acceptance uses contract test doubles.
 - Book library GET endpoints are read-only and do not allow path traversal; the upload endpoint requires the Web login session, the file name keeps only the basename, extensions go through a whitelist, and temporary files are stored in `root/.imports/` and cleaned up after ingestion. The learning layer's new write endpoints only write `<library>/.readkit/`, likewise disallowing path traversal and invalid input.
 - The service listens only on `127.0.0.1` by default; if you change host to a LAN address, these endpoints are exposed as well.

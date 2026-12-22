@@ -197,8 +197,7 @@ and `--rk-para-gap` on the root, expose `data-readkit-font-scale` /
   record, not in the package.
 - Finish verdict: **accepted for the one-panel reading design, including the
   appearance/action-bar/paragraph follow-up**. Known
-  limits: the README demo GIFs still show the previous panel layout and were
-  not re-recorded in this build; the in-panel illustrated-edition path
+  limits: the in-panel illustrated-edition path
   supports `story` only (`explainer` stays on the skill path); the Ask answer
   renderer covers the common Markdown subset and keeps unknown syntax as
   plain text; the panel works on the supported DSH right-sidebar surface and
