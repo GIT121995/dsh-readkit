@@ -101,16 +101,16 @@ node demo/record-demo.mjs --help
 
 ## 主 README 嵌入
 
-主 [README.md](../README.md) 已嵌入英文版 GIF，主 [README.zh.md](../README.zh.md) 已嵌入中文版 GIF，位置在开头的一句话简介之后。两处使用 Markdown 图片语法指向 jsDelivr CDN 的绝对地址；GitHub 会把外部图片重写为自己的 Camo 代理地址，因此即使 `raw.githubusercontent.com` 被当前网络拦截、jsDelivr 直连受限，GitHub 页面仍能显示（本机已实测 Camo 返回与本地同字节的 GIF）。若以后移动媒体路径或更换图床，需要同步两处 README。npm 页面渲染 Markdown 图片时不经过 GitHub Camo；若用户网络同时拦截 jsDelivr，npm 页可能看不到图，当前优先保证 GitHub 展示。当前嵌入代码：
+主 [README.md](../README.md) 已嵌入英文版 GIF，主 [README.zh.md](../README.zh.md) 已嵌入中文版 GIF，位置在开头的一句话简介之后。两处使用 Markdown 图片语法指向 jsDelivr CDN 的绝对地址；GitHub 会把外部图片重写为自己的 Camo 代理地址，因此即使 `raw.githubusercontent.com` 被当前网络拦截、jsDelivr 直连受限，GitHub 页面仍能显示（本机已实测 Camo 返回与本地同字节的 GIF）。若以后移动媒体路径或更换图床，需要同步两处 README。npm 页面渲染 Markdown 图片时不经过 GitHub Camo；若用户网络同时拦截 jsDelivr，npm 页可能看不到图，当前优先保证 GitHub 展示。当前图片 URL 固定到 `v0.3.5`（与对应 release tag 一致），避免更新 GIF 后命中旧的 Camo 缓存；下次更新 GIF 时要同步修改这里的 tag。当前嵌入代码：
 
 英文 `README.md`：
 
 ```md
-![dsh-readkit demo: read a book, look up a word, learn with mixed reading and an illustrated edition](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@main/demo/media/readkit-demo.en.gif)
+![dsh-readkit demo: read a book, look up a word, learn with mixed reading and an illustrated edition](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.3.5/demo/media/readkit-demo.en.gif)
 ```
 
 中文 `README.zh.md`：
 
 ```md
-![dsh-readkit 演示：读一本书，查词，双向混读，看插图本](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@main/demo/media/readkit-demo.zh.gif)
+![dsh-readkit 演示：读一本书，查词，双向混读，看插图本](https://cdn.jsdelivr.net/gh/GIT121995/dsh-readkit@v0.3.5/demo/media/readkit-demo.zh.gif)
 ```
