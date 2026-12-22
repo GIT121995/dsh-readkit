@@ -25,6 +25,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -292,32 +293,82 @@ def _font_heading_outline(lines) -> list[list]:
 # ---------------------------------------------------------------- 扫描版 PDF OCR
 
 OCR_ENGINE_ENV = "READKIT_OCR_ENGINE"
-OCR_DPI = {"windows": 250, "rapidocr": 150}
+OCR_SUPPORTED_ENGINES = ("rapidocr", "windows", "vision", "tesseract")
+OCR_OFF_VALUES = ("off", "none", "0")
+OCR_DPI = {"windows": 250, "rapidocr": 150, "tesseract": 300, "vision": 200}
 _OCR_WORD_CHAR = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]")
 _OCR_PAGE_NO = re.compile(r"^[\-–—]?\s*\d{1,4}\s*[\-–—]?$")
 
 
-def _ocr_choice() -> str:
-    """读取 READKIT_OCR_ENGINE：auto（默认）/ windows / rapidocr / off。"""
-    raw = (os.environ.get(OCR_ENGINE_ENV) or "auto").strip().lower()
-    if raw in ("auto", "windows", "rapidocr", "off"):
-        return raw
+def _ocr_auto_order() -> list[str]:
+    """各平台默认引擎链：Windows 高精度 RapidOCR 优先，macOS 用系统 Vision。"""
+    if sys.platform == "win32":
+        return ["rapidocr", "windows", "tesseract"]
+    if sys.platform == "darwin":
+        return ["vision", "rapidocr", "tesseract"]
+    return ["rapidocr", "tesseract"]
+
+
+def _ocr_warn_unknown(token: str) -> None:
     print(
-        f"⚠️  忽略非法的 {OCR_ENGINE_ENV}={raw!r}，按 auto 处理",
+        f"⚠️  忽略未知的 OCR 引擎 {token!r}"
+        f"（支持：{', '.join(OCR_SUPPORTED_ENGINES)}）",
         file=sys.stderr,
     )
-    return "auto"
 
 
-def _ocr_engine_order(choice: str) -> list[str]:
-    if choice == "windows":
-        return ["windows"]
-    if choice == "rapidocr":
-        return ["rapidocr"]
-    if choice == "auto":
-        # Windows 自带 OCR 快得多，优先；其他系统只有 RapidOCR。
-        return ["windows", "rapidocr"] if sys.platform == "win32" else ["rapidocr"]
-    return []
+def _ocr_choice() -> str:
+    """把 READKIT_OCR_ENGINE 规整为 "auto" / "off" / 逗号引擎链。
+
+    off / none / 0 关闭；auto 用平台默认顺序；其余按逗号或空白切成引擎链，
+    忽略大小写；未知 token 警告后忽略，没有有效 token 时退回 auto。
+    """
+    raw = (os.environ.get(OCR_ENGINE_ENV) or "auto").strip()
+    if not raw:
+        return "auto"
+    low = raw.lower()
+    if low in OCR_OFF_VALUES:
+        return "off"
+    if low == "auto":
+        return "auto"
+    engines: list[str] = []
+    for token in re.split(r"[,\s]+", raw):
+        t = token.strip().lower()
+        if not t:
+            continue
+        if t in OCR_SUPPORTED_ENGINES:
+            engines.append(t)
+        elif t == "auto":
+            engines.extend(_ocr_auto_order())
+        else:
+            _ocr_warn_unknown(token)
+    if not engines:
+        return "auto"
+    return ",".join(engines)
+
+
+def _ocr_engine_order(choice: str | None = None) -> list[str]:
+    """把引擎选择展开成有序引擎列表；off / none / 0 返回空列表。"""
+    raw = _ocr_choice() if choice is None else str(choice or "").strip()
+    if not raw:
+        raw = "auto"
+    low = raw.lower()
+    if low in OCR_OFF_VALUES:
+        return []
+    if low == "auto":
+        return _ocr_auto_order()
+    engines: list[str] = []
+    for token in re.split(r"[,\s]+", raw):
+        t = token.strip().lower()
+        if not t:
+            continue
+        if t in OCR_SUPPORTED_ENGINES:
+            engines.append(t)
+        elif t == "auto":
+            engines.extend(_ocr_auto_order())
+        else:
+            _ocr_warn_unknown(token)
+    return engines or _ocr_auto_order()
 
 
 def _brief_reason(exc: Exception, limit: int = 180) -> str:
@@ -421,37 +472,299 @@ def _ocr_windows_pdf(doc) -> list[str]:
     return pages
 
 
-def _ocr_rapidocr_pdf(doc) -> list[str]:
-    """用 RapidOCR（150dpi）识别每一页；懒加载，缺依赖时抛异常。"""
+def _rapidocr_create_engine(threads: int):
+    """在需要识别时才导入并创建 RapidOCR 引擎（worker 内也会调用）。"""
+    from rapidocr import RapidOCR
+
+    return RapidOCR(
+        params={
+            "EngineConfig.onnxruntime.intra_op_num_threads": int(threads),
+            "Global.use_cls": False,
+            "Global.log_level": "error",
+        }
+    )
+
+
+def _rapidocr_page_text(engine, page) -> str:
+    pix = page.get_pixmap(dpi=OCR_DPI["rapidocr"])
+    result = engine(pix.tobytes("png"))
+    lines = getattr(result, "txts", None) or []
+    return "\n".join(str(t) for t in lines if t)
+
+
+def _rapidocr_worker(task) -> list[tuple[int, str]]:
+    """多进程 worker：打开同一 PDF，识别分到的页号列表（顶层函数，spawn 安全）。"""
+    pdf_path, page_numbers, threads = task
+    import pymupdf
+
+    engine = _rapidocr_create_engine(threads)
+    doc = pymupdf.open(pdf_path)
     try:
-        from rapidocr import RapidOCR
+        return [
+            (page_no, _rapidocr_page_text(engine, doc[page_no - 1]))
+            for page_no in page_numbers
+        ]
+    finally:
+        doc.close()
+
+
+def _ocr_rapidocr_parallel(
+    pdf_path: str, total: int, workers: int, threads: int
+) -> list[str]:
+    """按页交错分块，多进程并行 OCR；结果按页号还原，长度等于总页数。"""
+    from concurrent.futures import ProcessPoolExecutor
+
+    tasks = [
+        (pdf_path, list(range(start, total + 1, workers)), threads)
+        for start in range(1, workers + 1)
+    ]
+    tasks = [task for task in tasks if task[1]]
+    pages = [""] * total
+    with ProcessPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
+        for batch in pool.map(_rapidocr_worker, tasks):
+            for page_no, text in batch:
+                if 1 <= page_no <= total:
+                    pages[page_no - 1] = text
+    return pages
+
+
+def _ocr_rapidocr_pdf(doc) -> list[str]:
+    """用 RapidOCR（150dpi）识别每一页；大书按页块多进程并行，失败回退单进程。"""
+    try:
+        from rapidocr import RapidOCR  # noqa: F401  (仅检测依赖，引擎懒加载)
     except Exception as exc:
         raise RuntimeError(
             "RapidOCR 不可用（pip install rapidocr onnxruntime）："
             + _brief_reason(exc)
         ) from exc
+
+    total = doc.page_count
+    cpu = os.cpu_count() or 1
+    workers = max(1, min(6, cpu // 2, max(1, total)))
+    threads = max(1, min(4, cpu // workers))
+    single_threads = max(1, min(4, cpu))
+
+    if total >= 8 and workers > 1:
+        pdf_path = str(getattr(doc, "name", "") or "")
+        if pdf_path and Path(pdf_path).is_file():
+            try:
+                return _ocr_rapidocr_parallel(
+                    str(Path(pdf_path).resolve()), total, workers, threads
+                )
+            except Exception as exc:
+                # 并行只是加速手段：任何异常回退单进程，避免整本失败。
+                print(
+                    "⚠️  RapidOCR 并行失败，回退单进程：" + _brief_reason(exc),
+                    file=sys.stderr,
+                )
+    if total == 0:
+        return []
     try:
-        engine = RapidOCR(
-            params={
-                "EngineConfig.onnxruntime.intra_op_num_threads": 4,
-                "Global.use_cls": False,
-                "Global.log_level": "error",
-            }
-        )
+        engine = _rapidocr_create_engine(single_threads)
     except Exception as exc:
         raise RuntimeError(f"RapidOCR 初始化失败：{_brief_reason(exc)}") from exc
 
     pages: list[str] = []
     for page_no, page in enumerate(doc, 1):
         try:
-            pix = page.get_pixmap(dpi=OCR_DPI["rapidocr"])
-            result = engine(pix.tobytes("png"))
-            lines = getattr(result, "txts", None) or []
-            pages.append("\n".join(str(t) for t in lines if t))
+            pages.append(_rapidocr_page_text(engine, page))
         except Exception as exc:
             raise RuntimeError(
                 f"RapidOCR 第 {page_no} 页识别失败：{_brief_reason(exc)}"
             ) from exc
+    return pages
+
+
+def _tesseract_language(exe: str) -> str:
+    """选 Tesseract 语言：READKIT_TESSERACT_LANG 覆盖，否则 chi_sim+eng > chi_sim > eng > 首个。"""
+    override = (os.environ.get("READKIT_TESSERACT_LANG") or "").strip()
+    if override:
+        return override
+    try:
+        proc = subprocess.run(
+            [exe, "--list-langs"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Tesseract 不可用：--list-langs 超时") from exc
+    except OSError as exc:
+        raise RuntimeError(
+            f"Tesseract 不可用：无法执行 --list-langs：{_brief_reason(exc)}"
+        ) from exc
+    if proc.returncode != 0:
+        detail = re.sub(
+            r"\s+", " ", (proc.stderr or proc.stdout or "").strip()
+        )[:180]
+        raise RuntimeError(
+            "Tesseract 不可用：--list-langs 失败"
+            f"（退出码 {proc.returncode}）：{detail or '无错误输出'}"
+        )
+    langs: list[str] = []
+    for text in (proc.stdout or "", proc.stderr or ""):
+        for line in text.splitlines():
+            t = line.strip()
+            if not t or ":" in t or " " in t:
+                continue
+            if re.fullmatch(r"[A-Za-z0-9_.\-]+", t) and t not in langs:
+                langs.append(t)
+    if "chi_sim" in langs and "eng" in langs:
+        return "chi_sim+eng"
+    for single in ("chi_sim", "eng"):
+        if single in langs:
+            return single
+    return langs[0] if langs else "eng"
+
+
+def _ocr_tesseract_pdf(doc) -> list[str]:
+    """用 Tesseract（300dpi）逐页识别；缺二进制/失败抛异常。"""
+    exe = shutil.which("tesseract")
+    if not exe:
+        raise RuntimeError(
+            "Tesseract 不可用：未找到 tesseract 可执行文件"
+            "（安装 tesseract-ocr，或用 READKIT_OCR_ENGINE 选择其他引擎）"
+        )
+    lang = _tesseract_language(exe)
+
+    pages: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="readkit-tess-") as tmp:
+        tmpdir = Path(tmp)
+        for page_no, page in enumerate(doc, 1):
+            img = tmpdir / f"page-{page_no:04d}.png"
+            try:
+                page.get_pixmap(dpi=OCR_DPI["tesseract"]).save(str(img))
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Tesseract 第 {page_no} 页渲染失败：{_brief_reason(exc)}"
+                ) from exc
+            cmd = [exe, str(img), "stdout", "-l", lang, "--psm", "3"]
+            kwargs: dict = {
+                "capture_output": True,
+                "text": True,
+                "encoding": "utf-8",
+                "errors": "replace",
+                "timeout": 120,
+            }
+            if sys.platform == "win32":
+                kwargs["creationflags"] = getattr(
+                    subprocess, "CREATE_NO_WINDOW", 0
+                )
+            try:
+                proc = subprocess.run(cmd, **kwargs)
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(
+                    f"Tesseract 第 {page_no} 页识别超时（120s）"
+                ) from exc
+            except OSError as exc:
+                raise RuntimeError(
+                    f"无法启动 tesseract：{_brief_reason(exc)}"
+                ) from exc
+            if proc.returncode != 0:
+                detail = re.sub(
+                    r"\s+", " ", (proc.stderr or proc.stdout or "").strip()
+                )[:180]
+                raise RuntimeError(
+                    f"Tesseract 第 {page_no} 页识别失败"
+                    f"（退出码 {proc.returncode}）：{detail or '无错误输出'}"
+                )
+            pages.append(proc.stdout or "")
+    return pages
+
+
+def _ocr_vision_pdf(doc) -> list[str]:
+    """macOS 系统 Vision（PyObjC）逐页 OCR，200dpi；仅 darwin 可用。
+
+    没有安装 PyObjC 或识别失败时抛异常，由引擎链继续回退到下一个引擎。
+    """
+    if sys.platform != "darwin":
+        raise RuntimeError("macOS Vision 仅支持 macOS")
+    try:
+        from Foundation import NSURL
+        from Quartz import (
+            CGImageSourceCreateImageAtIndex,
+            CGImageSourceCreateWithURL,
+        )
+        from Vision import (
+            VNImageRequestHandler,
+            VNRecognizeTextRequest,
+            VNRequestTextRecognitionLevelAccurate,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            "macOS Vision 不可用（pip install pyobjc-framework-Vision "
+            "pyobjc-framework-Quartz）：" + _brief_reason(exc)
+        ) from exc
+
+    desired = ["zh-Hans", "zh-Hant", "en-US"]
+    languages = list(desired)
+    try:
+        supported = (
+            VNRecognizeTextRequest
+            .supportedRecognitionLanguagesForTextRecognitionLevel_error_(
+                VNRequestTextRecognitionLevelAccurate, None
+            )
+        )
+        if isinstance(supported, tuple):
+            supported = supported[0] if supported else None
+        if supported:
+            supported_set = {str(item) for item in supported}
+            common = [lang for lang in desired if lang in supported_set]
+            if common:
+                languages = common
+    except Exception:
+        pass  # 支持语言查询失败时用默认列表
+
+    pages: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="readkit-vision-") as tmp:
+        tmpdir = Path(tmp)
+        for page_no, page in enumerate(doc, 1):
+            img = tmpdir / f"page-{page_no:04d}.png"
+            try:
+                page.get_pixmap(dpi=OCR_DPI["vision"]).save(str(img))
+            except Exception as exc:
+                raise RuntimeError(
+                    f"macOS Vision 第 {page_no} 页渲染失败：{_brief_reason(exc)}"
+                ) from exc
+            try:
+                url = NSURL.fileURLWithPath_(str(img))
+                source = CGImageSourceCreateWithURL(url, None)
+                if source is None:
+                    raise RuntimeError("无法创建图片源")
+                cg_image = CGImageSourceCreateImageAtIndex(source, 0, None)
+                if cg_image is None:
+                    raise RuntimeError("无法解码页面图片")
+
+                request = VNRecognizeTextRequest.alloc().init()
+                request.setRecognitionLevel_(
+                    VNRequestTextRecognitionLevelAccurate
+                )
+                request.setUsesLanguageCorrection_(True)
+                request.setRecognitionLanguages_(languages)
+                handler = VNImageRequestHandler.alloc().initWithCGImage_options_(
+                    cg_image, None
+                )
+                outcome = handler.performRequests_error_([request], None)
+                if isinstance(outcome, tuple):
+                    ok = outcome[0] if outcome else True
+                    err = outcome[1] if len(outcome) > 1 else None
+                else:
+                    ok, err = outcome, None
+                if ok is False or err is not None:
+                    raise RuntimeError(f"Vision 识别请求失败：{err}")
+
+                lines: list[str] = []
+                for observation in request.results() or []:
+                    candidates = observation.topCandidates_(1)
+                    if candidates:
+                        lines.append(str(candidates[0].string()))
+                pages.append("\n".join(lines))
+            except Exception as exc:
+                raise RuntimeError(
+                    f"macOS Vision 第 {page_no} 页识别失败：{_brief_reason(exc)}"
+                ) from exc
     return pages
 
 
@@ -463,13 +776,19 @@ def _ocr_pdf(doc) -> tuple[list[str] | None, dict]:
     {"ocr_error": "..."}；READKIT_OCR_ENGINE=off 时返回 (None, {})。
     引擎成功但 0 字时不换下一个引擎（避免空白扫描页耗时翻倍）。
     """
-    engines = _ocr_engine_order(_ocr_choice())
+    engines = _ocr_engine_order()
     if not engines:
         return None, {}
 
+    runners = {
+        "windows": _ocr_windows_pdf,
+        "rapidocr": _ocr_rapidocr_pdf,
+        "tesseract": _ocr_tesseract_pdf,
+        "vision": _ocr_vision_pdf,
+    }
     errors: list[str] = []
     for engine in engines:
-        runner = _ocr_windows_pdf if engine == "windows" else _ocr_rapidocr_pdf
+        runner = runners[engine]
         try:
             raw_pages = runner(doc)
         except Exception as exc:

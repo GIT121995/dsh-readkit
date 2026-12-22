@@ -28,8 +28,13 @@ dsh plugin --profile web add git+https://github.com/GIT121995/dsh-readkit.git
 # 安装 readkit 的 Python 依赖
 pip install pymupdf python-docx beautifulsoup4
 
-# 可选：扫描版 PDF 的 RapidOCR 引擎（Windows 内置 OCR 无需额外安装）
+# 扫描版 PDF 推荐：RapidOCR，高精度跨平台 OCR 引擎
 pip install rapidocr onnxruntime
+
+# 可选：macOS 系统 OCR（Apple Vision，经 PyObjC）
+pip install pyobjc-framework-Vision pyobjc-framework-Quartz
+
+# 可选备选引擎：Tesseract（用系统包管理器安装，例如 brew install tesseract tesseract-lang）
 ```
 
 重启 `dsh web` 后，右侧栏出现「读书库」面板（学习层同样需要重启到新的 Host/客户端进程后生效）。插件自带 `readkit/` 引擎；默认书库在 `readkit/library/`，可以用配置里的 `root` / `library` 指向自己的目录。
@@ -53,7 +58,7 @@ pip install rapidocr onnxruntime
 
 **PDF 支持** — 文字型 PDF 用 PyMuPDF 文本层提取；有书签/目录时按书签层级切章（取最浅且至少含 2 条有效书签的层级，若该层单章覆盖全书 ≥50% 页数则自动下钻到更深层级），同一页开始的书签合并为一章并保留全部标题；无可用书签时先按文本字号/字体大小识别标题切章（过滤页眉页脚与页码），再回退到原有标题/长度切章。书签或字号切出的章节记录 1 基物理页范围（如 `12-30`），可在目录、阅读器顶部和 `readkit toc` 看到来源页码；双栏页面按先左栏、后右栏整理。
 
-扫描版 PDF 在入库时会自动 OCR：Windows 上默认使用 Windows OCR（系统内置 OCR，WinRT，经 Windows PowerShell 5.1 调用，无需额外安装）；RapidOCR 为备选/高精度引擎（`pip install rapidocr onnxruntime`）。可用环境变量 `READKIT_OCR_ENGINE=auto|windows|rapidocr|off` 选择引擎（默认 `auto`；`off` 关闭 OCR，保持旧行为：跳过 OCR，0 章仍拒绝导入）。OCR 结果记录在 `meta.extract.ocr`（`engine`、`pages`、`text_pages`、`chars`、`dpi`）；没有可用书签时按页切章，标题为「第 N 页」并保留来源页码。OCR 成功导入会给出 `OCR_USED` 提示。引擎不可用、被关闭或没有识别到文字时仍保留原有警告，`readkit_pages` 仍可渲染页面 PNG 交给多模态模型；只有 0 章时才以 `NO_TEXT` 明确失败并清理空书。
+扫描版 PDF 在入库时会自动 OCR。可用环境变量 `READKIT_OCR_ENGINE` 选择引擎（默认 `auto`）：Windows 的 `auto` 顺序为 `rapidocr,windows,tesseract`；macOS 为 `vision,rapidocr,tesseract`；其他系统为 `rapidocr,tesseract`。RapidOCR 是推荐的高精度跨平台引擎（`pip install rapidocr onnxruntime`）；Windows 内置 OCR（WinRT，经 Windows PowerShell 5.1 调用）只作为快速但准确率较低的备选；macOS 的 Apple Vision 走系统框架（`pip install pyobjc-framework-Vision pyobjc-framework-Quartz`）；Tesseract 可用系统包安装（例如 `brew install tesseract tesseract-lang`），`READKIT_TESSERACT_LANG` 可覆盖语言列表。`READKIT_OCR_ENGINE` 可以写单个引擎（`rapidocr|windows|vision|tesseract`），也可以写逗号分隔的优先级链（如 `rapidocr,tesseract`、`vision,rapidocr`）；不可用或失败的引擎按链回退，未知 token 会给出警告并忽略。`off`（以及 `none`/`0`）关闭 OCR，保持旧行为：0 章拒绝导入。RapidOCR 会在 CPU 上按页块并行识别，但大书仍可能耗时数分钟（63 页可能数分钟）；面板导入和 `readkit ingest` 最长允许 30 分钟（`IMPORT_TIMEOUT = 1_800_000` 毫秒）。OCR 结果记录在 `meta.extract.ocr`（`engine`、`pages`、`text_pages`、`chars`、`dpi`）；没有可用书签时按页切章，标题为「第 N 页」并保留来源页码。OCR 成功导入会给出 `OCR_USED` 提示。所有引擎都不可用、被关闭或没有识别到文字时保留原有警告（`meta.extract.ocr_error` 记录原因），`readkit_pages` 仍可渲染页面 PNG 交给多模态模型；只有 0 章时才以 `NO_TEXT` 明确失败并清理空书。
 
 **`readkit_translate`** — 把外文章节译成简体中文，按段落对齐后落盘（参数：`action`、`book`、`chapter`、`file`、`glossaryFile`）：
 
@@ -250,7 +255,7 @@ python readkit/readkit.py illustrate list    library/书名
 - 学习层只支持单章：难词注释和英混中需要非中文原章；中混英需要本章就绪中文译文或中文原书；不预生成、不后台轮询，生成和查词都只在用户操作时发生。真实 DSH 模型已验证；`textToSpeech` 不可用时回退浏览器语音；自动化验收使用契约替身。
 - 书库 GET 接口只读且不允许路径穿越；上传接口要求 Web 登录态，文件名只保留 basename、扩展名走白名单，临时文件保存在 `root/.imports/` 并在入库后清理。学习层新增的写接口只写 `<library>/.readkit/`，同样不允许路径穿越和非法输入。
 - 服务默认只监听 `127.0.0.1`；如果把 host 改成局域网地址，这些接口也会一起暴露。
-- 插件依赖本机 `python`（Python 3.10+）和 `pymupdf`、`python-docx`、`beautifulsoup4`；`rapidocr` + `onnxruntime` 为可选依赖（Windows 内置 OCR 无需额外安装）。
+- 插件依赖本机 `python`（Python 3.10+）和 `pymupdf`、`python-docx`、`beautifulsoup4`；扫描版 PDF 推荐 `rapidocr` + `onnxruntime`，Windows 内置 OCR、Tesseract 和 macOS Apple Vision（`pyobjc-framework-Vision` + `pyobjc-framework-Quartz`）为可选引擎/备选。
 
 ## License
 

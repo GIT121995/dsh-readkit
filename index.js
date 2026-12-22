@@ -59,7 +59,7 @@ const UPLOAD_EXTENSIONS = new Set([
 ])
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 const BOOKMARKS_BODY_LIMIT = 64 * 1024
-const IMPORT_TIMEOUT = 300_000
+const IMPORT_TIMEOUT = 1_800_000
 
 /**
  * 访问 DSH 可选服务（llm / agentDefaultModel / textToSpeech）。
@@ -1311,7 +1311,8 @@ export function apply(ctx, config = {}) {
     },
     async execute(args, exec) {
       try {
-        const text = await callPython(resolved, toArgv(args), exec?.signal)
+        const timeout = args.action === 'ingest' ? IMPORT_TIMEOUT : undefined
+        const text = await callPython(resolved, toArgv(args), exec?.signal, timeout)
         return { text }
       } finally {
         if (args.action === 'ingest') clearBookTextCache()

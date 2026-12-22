@@ -28,8 +28,14 @@ dsh plugin --profile web add git+https://github.com/GIT121995/dsh-readkit.git
 # Install readkit's Python dependencies
 pip install pymupdf python-docx beautifulsoup4
 
-# Optional: RapidOCR engine for scanned PDFs (Windows built-in OCR needs no extra install)
+# Recommended for scanned PDFs: RapidOCR, a high-accuracy cross-platform OCR engine
 pip install rapidocr onnxruntime
+
+# Optional macOS system OCR: Apple Vision via PyObjC
+pip install pyobjc-framework-Vision pyobjc-framework-Quartz
+
+# Optional fallback engine: Tesseract (install with your system package manager,
+# for example: brew install tesseract tesseract-lang)
 ```
 
 After restarting `dsh web`, the "Reading library" panel appears in the right sidebar (the learning layer likewise takes effect only after restarting into the new Host/client processes). The plugin ships with the `readkit/` engine; the default book library is at `readkit/library/`, and the `root` / `library` config values can point to your own directories.
@@ -53,7 +59,7 @@ When installed via npm, the plugin package directory may be replaced during upgr
 
 **PDF support** — Text PDFs are extracted from the PyMuPDF text layer. When bookmarks/outline entries are available, chapters follow the bookmark hierarchy (the shallowest level with at least two valid entries; if one chapter at that level covers at least 50% of the pages, the next deeper level is used instead), and entries starting on the same page are merged into one chapter with their titles kept in order. Without usable bookmarks, ingestion detects headings by font size (ignoring running headers/footers and page numbers) before falling back to the original heading/length splitter. Bookmark or font-size chapters record a 1-based physical page range (for example `12-30`), shown as source pages in the table of contents, at the top of the reader, and in `readkit toc`. Two-column pages are ordered left column then right column.
 
-Scanned PDFs are OCR'd automatically during ingestion. On Windows the default engine is Windows OCR — the built-in system OCR (WinRT, called through Windows PowerShell 5.1, no extra installation); RapidOCR is an optional/high-accuracy engine (`pip install rapidocr onnxruntime`). Choose the engine with `READKIT_OCR_ENGINE=auto|windows|rapidocr|off` (default `auto`; `off` disables OCR — the old behaviour where OCR is skipped and zero-chapter imports are rejected). OCR results are recorded in `meta.extract.ocr` (`engine`, `pages`, `text_pages`, `chars`, `dpi`); with no usable bookmarks, scanned pages are split page by page with titles like `第 N 页` and keep their source page ranges. A successful OCR import shows an `OCR_USED` notice. If the OCR engine is unavailable, disabled, or recognizes no text, the old warnings are kept and `readkit_pages` still renders page PNGs for a multimodal model; importing a scanned PDF that yields zero chapters fails explicitly (`NO_TEXT`) and cleans up the empty book.
+Scanned PDFs are OCR'd automatically during ingestion. `READKIT_OCR_ENGINE` selects the engine (default `auto`): on Windows `auto` tries the chain `rapidocr,windows,tesseract`; on macOS `vision,rapidocr,tesseract`; on other systems `rapidocr,tesseract`. RapidOCR is the recommended high-accuracy cross-platform engine (`pip install rapidocr onnxruntime`); Windows built-in OCR (WinRT, called through Windows PowerShell 5.1) is only a fast fallback with lower accuracy; Apple Vision on macOS uses system frameworks (`pip install pyobjc-framework-Vision pyobjc-framework-Quartz`); Tesseract can be installed with a system package (for example `brew install tesseract tesseract-lang`), and `READKIT_TESSERACT_LANG` overrides its language list. Set `READKIT_OCR_ENGINE` to a single engine (`rapidocr|windows|vision|tesseract`) or a comma-separated priority chain such as `rapidocr,tesseract` or `vision,rapidocr`; unavailable or failed engines fall back down the chain, and unknown tokens are warned about and ignored. `off` (also `none`/`0`) disables OCR and keeps the old behaviour where scanned PDFs that yield zero chapters are rejected. RapidOCR OCRs page chunks in parallel on CPU, but a large scanned book can still take several minutes (63 pages may take a few minutes); panel imports and `readkit ingest` allow up to 30 minutes (`IMPORT_TIMEOUT = 1_800_000` ms). OCR results are recorded in `meta.extract.ocr` (`engine`, `pages`, `text_pages`, `chars`, `dpi`); with no usable bookmarks, scanned pages are split page by page with titles like `第 N 页` and keep their source page ranges. A successful OCR import shows an `OCR_USED` notice. If every engine is unavailable, disabled, or recognizes no text, the old warnings are kept (`meta.extract.ocr_error` records the reasons) and `readkit_pages` still renders page PNGs for a multimodal model; importing a scanned PDF that yields zero chapters fails explicitly (`NO_TEXT`) and cleans up the empty book.
 
 **`readkit_translate`** — translates a foreign-language chapter into Simplified Chinese, aligns it by paragraph and writes it to disk (parameters: `action`, `book`, `chapter`, `file`, `glossaryFile`):
 
@@ -250,7 +256,7 @@ The new commands output JSON to stdout.
 - The learning layer supports single chapters only: word glosses and Mixed English-Chinese (英混中) need a non-Chinese original chapter; Mixed Chinese-English (中混英) needs a ready Chinese translation of the chapter or a Chinese original book; there is no pre-generation and no background polling — generation and lookup happen only on user action. Real DSH models have been verified; pronunciation falls back to browser speech when `textToSpeech` is unavailable; automated acceptance uses contract test doubles.
 - Book library GET endpoints are read-only and do not allow path traversal; the upload endpoint requires the Web login session, the file name keeps only the basename, extensions go through a whitelist, and temporary files are stored in `root/.imports/` and cleaned up after ingestion. The learning layer's new write endpoints only write `<library>/.readkit/`, likewise disallowing path traversal and invalid input.
 - The service listens only on `127.0.0.1` by default; if you change host to a LAN address, these endpoints are exposed as well.
-- The plugin depends on local `python` (Python 3.10+) and `pymupdf`, `python-docx`, `beautifulsoup4`; `rapidocr` + `onnxruntime` are optional (Windows built-in OCR needs no extra install).
+- The plugin depends on local `python` (Python 3.10+) and `pymupdf`, `python-docx`, `beautifulsoup4`; `rapidocr` + `onnxruntime` are recommended for scanned PDFs, while Windows built-in OCR, Tesseract and macOS Apple Vision (`pyobjc-framework-Vision` + `pyobjc-framework-Quartz`) are optional engines/fallbacks.
 
 ## License
 

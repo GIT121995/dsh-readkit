@@ -40,7 +40,7 @@ python readkit.py next "library/书名"
 | 格式 | 提取器 | 说明 |
 |---|---|---|
 | `.epub` | 直接解析 spine | 章节边界最准，首选 |
-| `.pdf` | PyMuPDF | 文本层提取；扫描版自动 OCR（Windows 默认用系统内置 OCR，RapidOCR 可选）；书签切章并记录来源页码；双栏先左后右；自动去页眉页脚 |
+| `.pdf` | PyMuPDF | 文本层提取；扫描版自动 OCR（推荐 RapidOCR；Windows 内置 OCR、macOS Apple Vision 与 Tesseract 作备选）；书签切章并记录来源页码；双栏先左后右；自动去页眉页脚 |
 | `.docx` | python-docx + XML 兜底 | 表格、文本框都能拿到 |
 | `.txt` `.md` | 自动识别编码 | utf-8 / gb18030 / big5 |
 | `.html` `.htm` | BeautifulSoup | |
@@ -228,13 +228,16 @@ python readkit.py illustrate list library/书名
 
 ## 扫描版 PDF：自动 OCR
 
-扫描版/纯图片 PDF 在 `ingest` 时缺少文本层会自动 OCR：
+扫描版/纯图片 PDF 在 `ingest` 时缺少文本层会自动 OCR。可用环境变量 `READKIT_OCR_ENGINE` 选择引擎（默认 `auto`）：
 
-- **Windows（默认）**：使用系统内置 OCR（WinRT，经 Windows PowerShell 5.1 调用），无需额外安装；其他系统或 Windows OCR 失败时，`auto` 回退到 RapidOCR。
-- **RapidOCR（可选/高精度备选）**：`pip install rapidocr onnxruntime`。
-- **引擎选择**：`READKIT_OCR_ENGINE=auto|windows|rapidocr|off`（默认 `auto`；`off` 关闭 OCR，保持旧行为：跳过识别，0 章拒绝导入）。
+- **Windows `auto`**：`rapidocr,windows,tesseract`——先用 RapidOCR（推荐的高精度跨平台引擎，`pip install rapidocr onnxruntime`），再试 Windows 内置 OCR（WinRT，经 Windows PowerShell 5.1 调用，快速但准确率较低），最后 Tesseract。
+- **macOS `auto`**：`vision,rapidocr,tesseract`——先用 Apple Vision 系统 OCR（`pip install pyobjc-framework-Vision pyobjc-framework-Quartz`），再试 RapidOCR，最后 Tesseract。
+- **其他系统 `auto`**：`rapidocr,tesseract`。
+- **引擎选择**：`READKIT_OCR_ENGINE` 可以写单个引擎（`rapidocr|windows|vision|tesseract`），也可以写逗号分隔的优先级链（如 `rapidocr,tesseract`、`vision,rapidocr`）；不可用或失败的引擎按链回退，未知 token 会在 stderr 警告并忽略。`off`（以及 `none`、`0`）关闭 OCR，保持旧行为：0 章拒绝导入。
+- **Tesseract**：用系统包管理器安装（例如 `brew install tesseract tesseract-lang`）；`READKIT_TESSERACT_LANG` 可覆盖语言列表（否则依次优先 `chi_sim+eng`、`chi_sim`、`eng` 或首个可用语言）。
+- **耗时**：RapidOCR 会在 CPU 上按页块并行识别，但大书（例如 63 页）仍可能耗时数分钟；面板导入和 `readkit ingest` 最长允许 30 分钟（`IMPORT_TIMEOUT = 1_800_000` 毫秒）。
 - **结果**：`00_meta.json` 记录 `extract.ocr`（`engine`、`pages`、`text_pages`、`chars`、`dpi`）；没有可用书签时按页切章，标题为「第 N 页」并保留来源页码；OCR 成功导入会给出 `OCR_USED` 提示。
-- **回退**：引擎不可用、被关闭或未识别到文字时保留原有警告（`extract.ocr_error` 记录原因），0 章时 `ingest` 仍失败。
+- **回退**：引擎链中所有引擎都不可用或失败时保留原有警告（`extract.ocr_error` 记录原因），0 章时 `ingest` 仍失败；引擎跑完但未识别到文字时会写 `extract.ocr_error` 并停止后续尝试。
 
 需要保留版式时，渲染给多模态模型的路径仍然保留：
 
@@ -242,7 +245,7 @@ python readkit.py illustrate list library/书名
 python readkit.py render "扫描版.pdf" --pages 1-14
 ```
 
-把每页渲染成 PNG，然后**直接让多模态模型看图转写**，写成 md 再 `ingest`。面板导入 0 章（纯图片）PDF 会返回 `NO_TEXT` 错误并清理刚创建的空书目录，需要先按上面的方式渲染转写，或确认 OCR 引擎可用（Windows 内置 OCR，或 `pip install rapidocr onnxruntime`）。
+把每页渲染成 PNG，然后**直接让多模态模型看图转写**，写成 md 再 `ingest`。面板导入 0 章（纯图片）PDF 会返回 `NO_TEXT` 错误并清理刚创建的空书目录，需要先按上面的方式渲染转写，或安装/切换 OCR 引擎（RapidOCR、macOS 的 Apple Vision 或 Tesseract）。
 
 ## 调参
 

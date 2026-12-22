@@ -40,7 +40,7 @@ Then open `STUDY.md` and follow that loop.
 | Format | Extractor | Notes |
 |---|---|---|
 | `.epub` | parse the spine directly | most accurate chapter boundaries; preferred |
-| `.pdf` | PyMuPDF | text-layer extraction; automatic OCR for scanned PDFs (Windows built-in OCR by default, RapidOCR optional); bookmark chapters with source pages; left-then-right two-column order; strips headers/footers |
+| `.pdf` | PyMuPDF | text-layer extraction; automatic OCR for scanned PDFs (RapidOCR recommended; Windows built-in OCR, macOS Apple Vision and Tesseract as fallbacks); bookmark chapters with source pages; left-then-right two-column order; strips headers/footers |
 | `.docx` | python-docx + XML fallback | extracts tables and text boxes too |
 | `.txt` `.md` | automatic encoding detection | utf-8 / gb18030 / big5 |
 | `.html` `.htm` | BeautifulSoup | |
@@ -227,13 +227,16 @@ For the Agent-facing workflow, visual consistency, and security boundaries, see 
 
 ## Scanned PDFs: automatic OCR
 
-Scanned/image-only PDFs are OCR'd automatically during `ingest` when the text layer is missing:
+Scanned/image-only PDFs are OCR'd automatically during `ingest` when the text layer is missing. `READKIT_OCR_ENGINE` selects the engine (default `auto`):
 
-- **Windows (default)**: uses the built-in system OCR (WinRT, called through Windows PowerShell 5.1) — no extra installation. On other systems, or when Windows OCR fails, `auto` falls back to RapidOCR.
-- **RapidOCR (optional / high-accuracy fallback)**: `pip install rapidocr onnxruntime`.
-- **Engine selection**: `READKIT_OCR_ENGINE=auto|windows|rapidocr|off` (default `auto`; `off` disables OCR and keeps the old behaviour, where a scanned PDF that yields zero chapters is rejected).
+- **Windows `auto`**: `rapidocr,windows,tesseract` — RapidOCR first (the recommended high-accuracy cross-platform engine, `pip install rapidocr onnxruntime`), then Windows built-in OCR (WinRT, called through Windows PowerShell 5.1 — a fast fallback with lower accuracy), then Tesseract.
+- **macOS `auto`**: `vision,rapidocr,tesseract` — Apple Vision system OCR first (`pip install pyobjc-framework-Vision pyobjc-framework-Quartz`), then RapidOCR, then Tesseract.
+- **Other systems `auto`**: `rapidocr,tesseract`.
+- **Engine selection**: set `READKIT_OCR_ENGINE` to a single engine (`rapidocr|windows|vision|tesseract`) or a comma-separated priority chain such as `rapidocr,tesseract` or `vision,rapidocr`; unavailable or failed engines fall back down the chain, and unknown tokens are warned about on stderr and ignored. `off` (also `none` or `0`) disables OCR and keeps the old behaviour, where a scanned PDF that yields zero chapters is rejected.
+- **Tesseract**: install it with your system package manager (for example `brew install tesseract tesseract-lang`); `READKIT_TESSERACT_LANG` overrides the language list (otherwise `chi_sim+eng`, then `chi_sim`, `eng`, or the first available language).
+- **Speed**: RapidOCR OCRs page chunks in parallel on CPU, but a large scanned book (for example 63 pages) can still take several minutes; panel imports and `readkit ingest` allow up to 30 minutes (`IMPORT_TIMEOUT = 1_800_000` ms).
 - **Result**: `00_meta.json` records `extract.ocr` (`engine`, `pages`, `text_pages`, `chars`, `dpi`); with no usable bookmarks the OCR text is split page by page with titles like `第 N 页` and source page ranges; a successful OCR import returns an `OCR_USED` notice.
-- **Fallback**: if the engine is unavailable, disabled, or recognizes no text, extraction keeps its original warnings (`extract.ocr_error` records the reason), and `ingest` still fails on zero chapters.
+- **Fallback**: if every engine in the chain is unavailable or fails, extraction keeps its original warnings (`extract.ocr_error` records the reasons), and `ingest` still fails on zero chapters. An engine that runs but recognizes no text records `extract.ocr_error` and stops the chain.
 
 The render path to a multimodal model is still available for pages where layout matters:
 
@@ -241,7 +244,7 @@ The render path to a multimodal model is still available for pages where layout 
 python readkit.py render "扫描版.pdf" --pages 1-14
 ```
 
-Render each page to PNG, then **have a multimodal model read the images and transcribe them directly**, write it as markdown, and `ingest` it. When the panel imports an image-only PDF that yields zero chapters, it returns a `NO_TEXT` error and removes the empty book directory; render and transcribe it first, or check the OCR engine (Windows built-in OCR, or `pip install rapidocr onnxruntime`).
+Render each page to PNG, then **have a multimodal model read the images and transcribe them directly**, write it as markdown, and `ingest` it. When the panel imports an image-only PDF that yields zero chapters, it returns a `NO_TEXT` error and removes the empty book directory; render and transcribe it first, or check the OCR engine (RapidOCR, Apple Vision on macOS, or Tesseract).
 
 ## Tuning
 
