@@ -25,7 +25,7 @@ Local-first reading inside the agent harness: the library, originals, translatio
 - Docked sidebar is the normal reading width; the sidebar can expand to full screen. The user explicitly asked for an immersive reading mode again and for everything to work in one panel.
 - Chapters are Markdown blocks with 1-based chapter numbers and optional source page ranges; PDFs may be scanned and OCR'd.
 - The panel uses DSH's `llm`, `agentDefaultModel` and `textToSpeech` services; there is no separate API key in this plugin.
-- The design brief for this build was: redesign the whole layout; run translation, illustrated editions and ask-AI in-panel instead of creating a new session and navigating; give mixed reading/word-gloss reading the paper-like reading experience the user referenced from the local mixread page; leave one panel to handle everything.
+- The design brief for this build was: redesign the whole layout; run translation, illustrated editions and ask-AI in-panel instead of creating a new session and navigating; give mixed reading/word-gloss reading the paper-like reading experience the user referenced from the local mixread page; leave one panel to handle everything. A follow-up from the same user added: make the paper ground dominate the panel and also offer white, night and green; move Ask AI and illustrated-edition actions above the text so they are immediately visible; fix paragraph breaks; and allow adjusting text size and paragraph gap.
 - Existing mixed reading and word-gloss results are cached derived files; translations are paragraph-aligned Markdown; illustrated editions are single-file self-contained HTML (no scripts, no external resources) under the book's `illustrated/` directory.
 
 ## Capabilities and Constraints

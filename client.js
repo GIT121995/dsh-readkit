@@ -291,7 +291,9 @@ window.__ModuleLoader__.load({
         while (end > start && /\s/.test(text[end - 1])) end -= 1
         if (end > start) parts.push({ text: text.slice(start, end), start, end })
       }
-      const re = /\n[ \t]*\n+/g
+      // 源文件常带 CRLF（\r\n）；必须把 "\r\n\r\n" 也识别为空行分隔，
+      // 同时让 match.index 保持原始字符偏移，供搜索命中/跳转高亮使用。
+      const re = /(?:\r?\n[ \t]*){2,}/g
       let last = 0
       let match
       while ((match = re.exec(text)) !== null) {
@@ -346,6 +348,8 @@ window.__ModuleLoader__.load({
       square: ['M3.4 3.4h9.2v9.2H3.4z'],
       dot: ['M8 9.4a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8Z'],
       star: ['M8 2.4l1.7 3.5 3.8.5-2.8 2.7.7 3.8L8 11.1 4.6 12.9l.7-3.8L2.5 6.4l3.8-.5z'],
+      type: ['M3.4 12.8 7.4 3.2h1.2l4 9.6', 'M4.8 9.6h6.4'],
+      minus: ['M3.2 8h9.6'],
     }
     function Icon({ name, size = 14, className }) {
       const shapes = ICON_SHAPES[name] || ICON_SHAPES.dot
@@ -568,6 +572,29 @@ window.__ModuleLoader__.load({
         'immersive.enter': '沉浸阅读',
         'immersive.exit': '退出沉浸',
         'immersive.unavailable': '当前环境不支持全屏阅读',
+        'appearance.title': '阅读外观',
+        'appearance.button': '外观',
+        'appearance.hint': '背景、字号、段落间距',
+        'appearance.background': '背景',
+        'appearance.fontSize': '字号',
+        'appearance.paragraphSpacing': '段落间距',
+        'appearance.smaller': '减小',
+        'appearance.larger': '增大',
+        'appearance.paper': '纸黄',
+        'appearance.white': '白色',
+        'appearance.night': '夜间',
+        'appearance.green': '绿色',
+        'appearance.fontXs': '很小',
+        'appearance.fontS': '小',
+        'appearance.fontM': '标准',
+        'appearance.fontL': '大',
+        'appearance.fontXl': '特大',
+        'appearance.gapXs': '紧凑',
+        'appearance.gapS': '较紧',
+        'appearance.gapM': '标准',
+        'appearance.gapL': '宽松',
+        'appearance.gapXl': '很松',
+        'reader.actions': '阅读操作',
         'job.translateTitle': '面板内翻译',
         'job.illustrateTitle': '插图本',
         'job.stage.queued': '排队中',
@@ -793,6 +820,29 @@ window.__ModuleLoader__.load({
         'immersive.enter': 'Immersive reading',
         'immersive.exit': 'Exit immersive',
         'immersive.unavailable': 'Full-screen reading is not available here',
+        'appearance.title': 'Appearance',
+        'appearance.button': 'Appearance',
+        'appearance.hint': 'Background, text size and paragraph spacing',
+        'appearance.background': 'Background',
+        'appearance.fontSize': 'Text size',
+        'appearance.paragraphSpacing': 'Paragraph spacing',
+        'appearance.smaller': 'Smaller',
+        'appearance.larger': 'Larger',
+        'appearance.paper': 'Paper',
+        'appearance.white': 'White',
+        'appearance.night': 'Night',
+        'appearance.green': 'Green',
+        'appearance.fontXs': 'Tiny',
+        'appearance.fontS': 'Small',
+        'appearance.fontM': 'Standard',
+        'appearance.fontL': 'Large',
+        'appearance.fontXl': 'Extra large',
+        'appearance.gapXs': 'Tight',
+        'appearance.gapS': 'Snug',
+        'appearance.gapM': 'Standard',
+        'appearance.gapL': 'Loose',
+        'appearance.gapXl': 'Wide',
+        'reader.actions': 'Reading actions',
         'job.translateTitle': 'In-panel translation',
         'job.illustrateTitle': 'Illustrated edition',
         'job.stage.queued': 'Queued',
@@ -820,9 +870,69 @@ window.__ModuleLoader__.load({
       },
     }
 
+    // ------------------------------------------------------------ 阅读外观偏好
+    const THEME_VALUES = ['paper', 'white', 'night', 'green']
+    const FONT_SCALE_STEPS = [0.85, 0.92, 1, 1.1, 1.22]
+    const PARAGRAPH_GAP_STEPS = [0.55, 0.8, 1.05, 1.35, 1.7]
+    const FONT_LABEL_KEYS = [
+      'appearance.fontXs', 'appearance.fontS', 'appearance.fontM', 'appearance.fontL', 'appearance.fontXl',
+    ]
+    const GAP_LABEL_KEYS = [
+      'appearance.gapXs', 'appearance.gapS', 'appearance.gapM', 'appearance.gapL', 'appearance.gapXl',
+    ]
+    const STANDARD_STEP = 2
+    const readStorage = (key) => {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return ''
+        return String(window.localStorage.getItem(key) ?? '')
+      } catch { return '' }
+    }
+    const writeStorage = (key, value) => {
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) window.localStorage.setItem(key, String(value))
+      } catch { /* 隐私模式或存储被禁用时只影响记忆，不影响阅读 */ }
+    }
+    const storedTheme = () => {
+      const value = readStorage('readkit.theme')
+      return THEME_VALUES.includes(value) ? value : ''
+    }
+    const storedStep = (key, steps) => {
+      const raw = readStorage(key)
+      if (!raw) return STANDARD_STEP
+      const value = Number(raw)
+      if (!Number.isFinite(value)) return STANDARD_STEP
+      let best = STANDARD_STEP
+      let distance = Number.POSITIVE_INFINITY
+      steps.forEach((step, index) => {
+        const next = Math.abs(step - value)
+        if (next < distance) { best = index; distance = next }
+      })
+      return best
+    }
+    const hostIsDark = () => {
+      try {
+        return typeof document !== 'undefined' && Boolean(document.body && document.body.hasAttribute('data-ds-dark-theme'))
+      } catch { return false }
+    }
+    const useHostDark = () => {
+      const [dark, setDark] = useState(hostIsDark)
+      useEffect(() => {
+        if (typeof document === 'undefined' || !document.body) return undefined
+        const sync = () => setDark(hostIsDark())
+        sync()
+        let observer = null
+        try {
+          observer = new MutationObserver(sync)
+          observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
+        } catch { observer = null }
+        return () => { if (observer) observer.disconnect() }
+      }, [])
+      return dark
+    }
+
     // ------------------------------------------------------------ 视觉系统（scoped .rk-*）
-    // 纸感阅读面使用暖纸/墨字/衬线体与单一酒红强调色；DSH 外壳（顶栏、按钮、弹层）继续用
-    // --dsw-alias-* 令牌，暗色通过 body[data-ds-dark-theme] 适配。全部内联，无外部资源。
+    // 阅读面与整个面板共用同一套主题变量：默认纸黄，另有白色、夜间、绿色；DSH 外壳也由
+    // 主题里覆盖的 --dsw-alias-* 驱动。全部内联，无外部资源。
     const CSS_TEXT = `
 .rk-root{
   --rk-accent:#8a2e2a;
@@ -832,7 +942,7 @@ window.__ModuleLoader__.load({
   --rk-paper-2:#fbf6ea;
   --rk-paper-ink:#1f261f;
   --rk-paper-ink-2:#4a4b3f;
-  --rk-paper-ink-3:#6d6a58;
+  --rk-paper-ink-3:#6a5d49;
   --rk-rule:#c8b58e;
   --rk-rule-soft:rgba(120,94,52,.22);
   --rk-gold:#a9853f;
@@ -840,6 +950,21 @@ window.__ModuleLoader__.load({
   --rk-mark-bg:rgba(169,133,63,.16);
   --rk-hit-bg:rgba(226,170,60,.38);
   --rk-selection:rgba(169,133,63,.32);
+  --rk-paper-fade:rgba(255,255,255,.35);
+  --rk-overlay:rgba(38,28,16,.34);
+  --dsw-alias-bg-base:#f1e6d1;
+  --dsw-alias-label-primary:#2a2418;
+  --dsw-alias-label-secondary:#4d4332;
+  --dsw-alias-label-tertiary:#6a5d49;
+  --dsw-alias-border-l1:rgba(96,76,44,.16);
+  --dsw-alias-border-l2:rgba(96,76,44,.26);
+  --dsw-alias-border-l3:rgba(96,76,44,.34);
+  --dsw-alias-interactive-bg-hover:rgba(96,76,44,.09);
+  --dsw-alias-interactive-bg-active:rgba(96,76,44,.15);
+  --dsw-alias-interactive-bg-hover-danger:rgba(180,50,40,.08);
+  --dsw-alias-state-error-primary:#9d2a22;
+  --dsw-alias-state-warn-label:#8d5a17;
+  --dsw-alias-state-warn-bg:rgba(169,133,63,.16);
   --rk-serif:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong","SimSun",Georgia,"Times New Roman",serif;
   --rk-sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
   position:relative;
@@ -853,7 +978,68 @@ window.__ModuleLoader__.load({
   font-size:var(--dsh-content-font-size-secondary,13px);line-height:1.55;
   -webkit-font-smoothing:antialiased;
 }
-body[data-ds-dark-theme] .rk-root{
+.rk-root[data-readkit-theme="white"]{
+  --rk-paper:#ffffff;
+  --rk-paper-2:#f7f7f4;
+  --rk-paper-ink:#1c1c1c;
+  --rk-paper-ink-2:#4a4a4a;
+  --rk-paper-ink-3:#6b6b6b;
+  --rk-rule:#d4d4d0;
+  --rk-rule-soft:rgba(0,0,0,.10);
+  --rk-gold:#9b7a3e;
+  --rk-navy:#22384d;
+  --rk-mark-bg:rgba(155,122,62,.14);
+  --rk-hit-bg:rgba(226,170,60,.32);
+  --rk-selection:rgba(155,122,62,.24);
+  --rk-paper-fade:rgba(255,255,255,.35);
+  --rk-overlay:rgba(15,15,15,.34);
+  --dsw-alias-bg-base:#ffffff;
+  --dsw-alias-label-primary:#1c1c1c;
+  --dsw-alias-label-secondary:#4a4a4a;
+  --dsw-alias-label-tertiary:#6b6b6b;
+  --dsw-alias-border-l1:rgba(0,0,0,.08);
+  --dsw-alias-border-l2:rgba(0,0,0,.14);
+  --dsw-alias-border-l3:rgba(0,0,0,.22);
+  --dsw-alias-interactive-bg-hover:rgba(0,0,0,.06);
+  --dsw-alias-interactive-bg-active:rgba(0,0,0,.10);
+  --dsw-alias-interactive-bg-hover-danger:rgba(236,19,19,.06);
+  --dsw-alias-state-error-primary:#c62f26;
+  --dsw-alias-state-warn-label:#a86212;
+  --dsw-alias-state-warn-bg:rgba(226,170,60,.16);
+}
+.rk-root[data-readkit-theme="green"]{
+  --rk-accent:#2f5f46;
+  --rk-accent-soft:rgba(47,95,70,.12);
+  --rk-accent-line:rgba(47,95,70,.40);
+  --rk-paper:#d9ead6;
+  --rk-paper-2:#e6f1e3;
+  --rk-paper-ink:#1d3126;
+  --rk-paper-ink-2:#3b5444;
+  --rk-paper-ink-3:#4b6353;
+  --rk-rule:#9cba9f;
+  --rk-rule-soft:rgba(45,90,65,.18);
+  --rk-gold:#7b7a3c;
+  --rk-navy:#29495a;
+  --rk-mark-bg:rgba(123,122,60,.18);
+  --rk-hit-bg:rgba(204,160,70,.32);
+  --rk-selection:rgba(123,122,60,.28);
+  --rk-paper-fade:rgba(255,255,255,.18);
+  --rk-overlay:rgba(20,40,25,.38);
+  --dsw-alias-bg-base:#d6e7d3;
+  --dsw-alias-label-primary:#1a2f23;
+  --dsw-alias-label-secondary:#334b3c;
+  --dsw-alias-label-tertiary:#4b6353;
+  --dsw-alias-border-l1:rgba(35,74,50,.14);
+  --dsw-alias-border-l2:rgba(35,74,50,.24);
+  --dsw-alias-border-l3:rgba(35,74,50,.34);
+  --dsw-alias-interactive-bg-hover:rgba(35,74,50,.08);
+  --dsw-alias-interactive-bg-active:rgba(35,74,50,.14);
+  --dsw-alias-interactive-bg-hover-danger:rgba(160,40,30,.08);
+  --dsw-alias-state-error-primary:#9f2d24;
+  --dsw-alias-state-warn-label:#7e5316;
+  --dsw-alias-state-warn-bg:rgba(190,150,70,.16);
+}
+.rk-root[data-readkit-theme="night"]{
   --rk-accent:#d79a90;
   --rk-accent-soft:rgba(215,154,144,.12);
   --rk-accent-line:rgba(215,154,144,.42);
@@ -869,8 +1055,25 @@ body[data-ds-dark-theme] .rk-root{
   --rk-mark-bg:rgba(197,164,107,.16);
   --rk-hit-bg:rgba(201,160,86,.32);
   --rk-selection:rgba(197,164,107,.30);
+  --rk-paper-fade:rgba(255,255,255,.035);
+  --rk-overlay:rgba(0,0,0,.55);
+  --dsw-alias-bg-base:#1a1713;
+  --dsw-alias-label-primary:#e9e0cd;
+  --dsw-alias-label-secondary:#c9bfa9;
+  --dsw-alias-label-tertiary:#9e9481;
+  --dsw-alias-border-l1:rgba(233,224,205,.12);
+  --dsw-alias-border-l2:rgba(233,224,205,.20);
+  --dsw-alias-border-l3:rgba(233,224,205,.30);
+  --dsw-alias-interactive-bg-hover:rgba(255,255,255,.07);
+  --dsw-alias-interactive-bg-active:rgba(255,255,255,.12);
+  --dsw-alias-interactive-bg-hover-danger:rgba(235,105,95,.12);
+  --dsw-alias-state-error-primary:#ef9a90;
+  --dsw-alias-state-warn-label:#d6b27c;
+  --dsw-alias-state-warn-bg:rgba(197,164,107,.14);
   color-scheme:dark;
 }
+.rk-root[data-readkit-theme="night"] .rk-btn-primary,
+.rk-root[data-readkit-theme="night"] .rk-btn-primary:hover:not(:disabled){color:#1b1713}
 .rk-root *,.rk-root *::before,.rk-root *::after{box-sizing:border-box}
 .rk-root :where(button,input,select,textarea){font:inherit;color:inherit}
 .rk-root :where(button){cursor:pointer;background:none;border:0;padding:0;margin:0}
@@ -884,13 +1087,12 @@ body[data-ds-dark-theme] .rk-root{
 .rk-scroll::-webkit-scrollbar,.rk-ask-messages::-webkit-scrollbar,.rk-lookup::-webkit-scrollbar{width:8px;height:8px}
 .rk-scroll::-webkit-scrollbar-thumb,.rk-ask-messages::-webkit-scrollbar-thumb,.rk-lookup::-webkit-scrollbar-thumb{background:var(--dsw-alias-border-l3,rgba(0,0,0,.16));border-radius:4px}
 .rk-scroll::-webkit-scrollbar-track,.rk-ask-messages::-webkit-scrollbar-track,.rk-lookup::-webkit-scrollbar-track{background:transparent}
-.rk-paper{background-color:var(--rk-paper);color:var(--rk-paper-ink);background-image:linear-gradient(180deg,rgba(255,255,255,.35) 0,rgba(255,255,255,0) 260px)}
-body[data-ds-dark-theme] .rk-paper{background-image:linear-gradient(180deg,rgba(255,255,255,.035) 0,rgba(255,255,255,0) 260px);scrollbar-color:var(--rk-rule) transparent}
+.rk-paper{background-color:var(--rk-paper);color:var(--rk-paper-ink);background-image:linear-gradient(180deg,var(--rk-paper-fade) 0,rgba(255,255,255,0) 260px)}
 .rk-paper ::selection,.rk-paper::selection{background:var(--rk-selection)}
 .rk-paper .rk-scroll{scrollbar-color:var(--rk-rule) transparent}
 .rk-paper .rk-scroll::-webkit-scrollbar-thumb{background:var(--rk-rule)}
 
-.rk-bar{display:flex;align-items:center;gap:6px;min-height:38px;padding:5px 8px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-base,#fff);flex:0 0 auto;min-width:0}
+.rk-bar{position:relative;display:flex;align-items:center;gap:6px;min-height:38px;padding:5px 8px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-base,#fff);flex:0 0 auto;min-width:0}
 .rk-bar-wrap{flex-wrap:wrap;row-gap:4px}
 .rk-bar-context{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:8px;overflow:hidden;padding:0 2px}
 .rk-bar-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--dsw-alias-label-primary,#1a1a1a)}
@@ -908,7 +1110,6 @@ body[data-ds-dark-theme] .rk-paper{background-image:linear-gradient(180deg,rgba(
 .rk-btn-accent:hover:not(:disabled){background:var(--rk-accent-soft);color:var(--rk-accent)}
 .rk-btn-primary{background:var(--rk-accent);border-color:var(--rk-accent);color:#fff}
 .rk-btn-primary:hover:not(:disabled){background:var(--rk-accent);color:#fff;filter:brightness(1.07)}
-body[data-ds-dark-theme] .rk-btn-primary{color:#1b1713}
 .rk-btn.rk-btn-danger-ghost{color:var(--dsw-alias-state-error-primary,#d33)}
 .rk-btn.rk-btn-danger-ghost:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,rgba(236,19,19,.06));color:var(--dsw-alias-state-error-primary,#d33)}
 .rk-iconbtn{padding:4px;min-width:26px;min-height:26px}
@@ -919,6 +1120,26 @@ body[data-ds-dark-theme] .rk-btn-primary{color:#1b1713}
 .rk-paper .rk-btn-accent:hover:not(:disabled){background:var(--rk-accent-soft);color:var(--rk-accent)}
 .rk-paper .rk-btn-outline{border-color:var(--rk-rule-soft)}
 .rk-paper .rk-btn:disabled{opacity:.45}
+
+.rk-theme-wrap{flex:0 0 auto;display:flex;align-items:center}
+.rk-theme-pop{position:absolute;right:8px;top:calc(100% + 4px);z-index:30;width:min(248px,calc(100% - 16px));display:flex;flex-direction:column;gap:10px;padding:10px 12px 12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);box-shadow:0 10px 28px rgba(0,0,0,.20);text-align:left}
+.rk-theme-section{display:flex;flex-direction:column;gap:6px;min-width:0}
+.rk-theme-title{font-size:11px;letter-spacing:.06em;color:var(--dsw-alias-label-tertiary,#8a8a8a)}
+.rk-theme-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.rk-theme-option{display:flex;align-items:center;gap:6px;min-width:0;padding:5px 7px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary,#555);font-size:12px;line-height:1.3;text-align:left}
+.rk-theme-option:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-theme-option[aria-checked="true"]{border-color:var(--rk-accent);background:var(--rk-accent-soft);color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-theme-dot{flex:0 0 auto;width:13px;height:13px;border-radius:50%;border:1px solid rgba(0,0,0,.18);box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
+.rk-theme-dot-paper{background:#f4ecda}
+.rk-theme-dot-white{background:#ffffff}
+.rk-theme-dot-night{background:#1d1b17}
+.rk-theme-dot-green{background:#d9ead6}
+.rk-theme-option .rk-theme-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rk-step-row{display:flex;align-items:center;gap:6px}
+.rk-step-btn{display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-radius:7px;color:var(--dsw-alias-label-secondary,#555)}
+.rk-step-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1a1a1a)}
+.rk-step-btn:disabled{opacity:.38}
+.rk-step-value{flex:1 1 auto;text-align:center;font-size:12px;color:var(--dsw-alias-label-primary,#1a1a1a);font-variant-numeric:tabular-nums}
 
 .rk-input,.rk-textarea{width:100%;min-width:0;padding:5px 9px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);font-family:var(--rk-sans);font-size:12.5px;line-height:1.5}
 .rk-input::placeholder,.rk-textarea::placeholder{color:var(--dsw-alias-label-tertiary,#8a8a8a)}
@@ -983,8 +1204,8 @@ body[data-ds-dark-theme] .rk-btn-primary{color:#1b1713}
 .rk-opener-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-bottom:8px;font-family:var(--rk-sans);font-size:11.5px;line-height:1.6;color:var(--rk-paper-ink-3);letter-spacing:.02em}
 .rk-chapter-no{color:var(--rk-accent);font-weight:600;letter-spacing:.08em}
 .rk-opener-title{margin:0;font-family:var(--rk-serif);font-size:27px;font-size:clamp(23px,3.4cqw + 10px,32px);line-height:1.35;font-weight:700;letter-spacing:.03em;color:var(--rk-paper-ink);overflow-wrap:break-word;text-wrap:balance}
-.rk-prose{font-family:var(--rk-serif);font-size:18px;line-height:1.95;letter-spacing:.012em;color:var(--rk-paper-ink);min-width:0;overflow-wrap:break-word}
-.rk-prose p{margin:0 0 1.05em;text-align:justify;text-justify:inter-ideograph;overflow-wrap:break-word}
+.rk-prose{font-family:var(--rk-serif);font-size:calc(var(--rk-prose-base,18px) * var(--rk-font-scale,1));line-height:1.95;letter-spacing:.012em;color:var(--rk-paper-ink);min-width:0;overflow-wrap:break-word}
+.rk-prose p{margin:0 0 var(--rk-para-gap,1.05em);text-align:justify;text-justify:inter-ideograph;overflow-wrap:break-word}
 .rk-prose p:last-child{margin-bottom:0}
 .rk-prose mark,[data-readkit-hit]{background:var(--rk-hit-bg);color:inherit;border-radius:2px;padding:0 1px}
 .rk-zh-only{min-width:0}
@@ -1033,13 +1254,13 @@ body[data-ds-dark-theme] .rk-btn-primary{color:#1b1713}
 .rk-job-fill{height:100%;border-radius:2px;background:var(--rk-accent);transition:width .2s ease}
 .rk-job-error{margin-top:5px;color:var(--dsw-alias-state-error-primary,#d33);line-height:1.55;overflow-wrap:anywhere}
 
-.rk-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;padding:6px 10px;border-top:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-base,#fff);flex:0 0 auto}
+.rk-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;padding:6px 10px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-base,#fff);flex:0 0 auto}
 .rk-actions .rk-btn{font-size:12px;padding:5px 9px}
 .rk-actions-spacer{flex:1 1 auto}
 .rk-root[data-readkit-immersive-state="on"] .rk-nonimmersive{display:none !important}
 .rk-root[data-readkit-immersive-state="on"] .rk-page{padding-top:38px}
 
-.rk-lookup{position:absolute;right:10px;bottom:52px;z-index:20;width:min(340px,calc(100% - 20px));max-height:60%;overflow-y:auto;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);box-shadow:0 8px 24px rgba(0,0,0,.16);font-size:12.5px;line-height:1.55;overflow-wrap:anywhere;scrollbar-width:thin}
+.rk-lookup{position:absolute;right:10px;bottom:10px;z-index:20;width:min(340px,calc(100% - 20px));max-height:60%;overflow-y:auto;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-radius:10px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);box-shadow:0 8px 24px rgba(0,0,0,.16);font-size:12.5px;line-height:1.55;overflow-wrap:anywhere;scrollbar-width:thin}
 .rk-root[data-readkit-immersive-state="on"] .rk-lookup{bottom:10px}
 .rk-lookup-head{display:flex;align-items:flex-start;gap:8px}
 .rk-lookup-word{flex:1 1 auto;min-width:0;font-family:var(--rk-serif);font-size:17px;font-weight:700;line-height:1.3;overflow-wrap:anywhere}
@@ -1054,8 +1275,7 @@ body[data-ds-dark-theme] .rk-btn-primary{color:#1b1713}
 .rk-lookup-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px}
 .rk-lookup-loading{margin-top:6px;color:var(--dsw-alias-label-tertiary,#8a8a8a)}
 
-.rk-ask-overlay{position:absolute;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center;background:rgba(15,15,15,.34);min-width:0}
-body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
+.rk-ask-overlay{position:absolute;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center;background:var(--rk-overlay,rgba(15,15,15,.34));min-width:0}
 .rk-ask-sheet{display:flex;flex-direction:column;width:min(100%,720px);max-height:86%;min-height:0;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-bottom:0;border-radius:14px 14px 0 0;box-shadow:0 -12px 32px rgba(0,0,0,.20);animation:rk-sheet-in .18s cubic-bezier(.2,.7,.2,1);overflow:hidden}
 @keyframes rk-sheet-in{from{transform:translateY(16px);opacity:.6}to{transform:none;opacity:1}}
 .rk-ask-head{display:flex;align-items:flex-start;gap:8px;padding:10px 12px 8px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));flex:0 0 auto}
@@ -1110,15 +1330,16 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
 .rk-review-done{padding:16px 0;color:var(--dsw-alias-label-secondary,#555);line-height:1.7}
 .rk-review-done-sub{margin-top:4px;color:var(--dsw-alias-label-tertiary,#8a8a8a);font-size:12px}
 
-.rk-frame{flex:1 1 auto;display:block;width:100%;min-height:0;border:0;background:#fbf6ea}
+.rk-frame{flex:1 1 auto;display:block;width:100%;min-height:0;border:0;background:var(--rk-paper,#fbf6ea)}
 
 @container rk (max-width:520px){
   .rk-page{padding:22px 17px 36px}
-  .rk-prose{font-size:17px;line-height:1.9}
+  .rk-prose{--rk-prose-base:17px;line-height:1.9}
   .rk-opener-title{font-size:24px}
   .rk-ui-page{padding:12px 12px 24px}
   .rk-actions{padding:6px 8px}
   .rk-immersive-label{display:none}
+  .rk-theme-label{display:none}
   .rk-rail{padding:0 6px}
   .rk-mode{padding:7px 7px 5px;font-size:11.5px}
   .rk-bar{padding:5px 6px;gap:4px}
@@ -1128,7 +1349,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
 @container rk (max-width:380px){
   .rk-back .rk-btn-label{display:none}
   .rk-page{padding:20px 15px 32px}
-  .rk-prose{font-size:16.5px;line-height:1.88}
+  .rk-prose{--rk-prose-base:16.5px;line-height:1.88}
   .rk-btn{padding:4px 6px}
   .rk-actions .rk-btn{padding:5px 7px}
   .rk-bar-meta{font-size:11px}
@@ -1137,7 +1358,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
   .rk-pair{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1.9em}
 }
 @container rk (min-width:960px){
-  .rk-prose{font-size:19px;line-height:1.98}
+  .rk-prose{--rk-prose-base:19px;line-height:1.98}
   .rk-opener-title{font-size:32px}
   .rk-page{padding-top:50px}
 }
@@ -1158,6 +1379,165 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
       },
         h(Icon, { name: 'chevronLeft' }),
         h('span', { className: 'rk-btn-label' }, label))
+    }
+
+    // 阅读外观：四套背景 + 字号/段落间距。弹层挂在顶栏上，避免混入阅读模式。
+    function AppearanceMenu({
+      t, theme, fontSize, paragraphGap, onSelectTheme, onFontSize, onParagraphGap,
+    }) {
+      const [open, setOpen] = useState(false)
+      const wrapRef = useRef(null)
+      const triggerRef = useRef(null)
+      const popRef = useRef(null)
+      const focusTrigger = () => {
+        nextFrame(() => {
+          try { triggerRef.current?.focus?.() } catch { /* ignore */ }
+        })
+      }
+
+      useEffect(() => {
+        if (!open) return undefined
+        const onPointerDown = (event) => {
+          if (wrapRef.current && !wrapRef.current.contains(event.target)) setOpen(false)
+        }
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(false)
+          focusTrigger()
+        }
+        document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('keydown', onKeyDown, true)
+        }
+      }, [open])
+
+      useEffect(() => {
+        if (!open) return
+        nextFrame(() => {
+          const pop = popRef.current
+          if (!pop) return
+          const active = pop.querySelector('[aria-checked="true"]') || pop.querySelector('button')
+          try { active?.focus?.() } catch { /* ignore */ }
+        })
+      }, [open])
+
+      const themeChoices = THEME_VALUES.map(value => h('button', {
+        key: value,
+        type: 'button',
+        role: 'radio',
+        'aria-checked': theme === value ? 'true' : 'false',
+        className: 'rk-theme-option',
+        'data-readkit-theme-option': value,
+        title: t(`appearance.${value}`),
+        onClick: () => {
+          if (typeof onSelectTheme === 'function') onSelectTheme(value)
+          setOpen(false)
+          focusTrigger()
+        },
+      }, h('span', { className: `rk-theme-dot rk-theme-dot-${value}` }),
+        h('span', { className: 'rk-theme-name' }, t(`appearance.${value}`))))
+
+      const fontRow = h('div', { className: 'rk-theme-section' },
+        h('div', { className: 'rk-theme-title' }, t('appearance.fontSize')),
+        h('div', { className: 'rk-step-row' },
+          h('button', {
+            type: 'button',
+            className: 'rk-step-btn',
+            'data-readkit-font-size': 'smaller',
+            disabled: fontSize <= 0,
+            title: `${t('appearance.fontSize')} · ${t('appearance.smaller')}`,
+            'aria-label': `${t('appearance.fontSize')} · ${t('appearance.smaller')}`,
+            onClick: () => {
+              if (fontSize > 0 && typeof onFontSize === 'function') onFontSize(fontSize - 1)
+            },
+          }, h(Icon, { name: 'minus', size: 12 })),
+          h('span', {
+            className: 'rk-step-value',
+            'data-readkit-font-size-value': '',
+            'aria-live': 'polite',
+          }, t(FONT_LABEL_KEYS[fontSize] || FONT_LABEL_KEYS[STANDARD_STEP])),
+          h('button', {
+            type: 'button',
+            className: 'rk-step-btn',
+            'data-readkit-font-size': 'larger',
+            disabled: fontSize >= FONT_SCALE_STEPS.length - 1,
+            title: `${t('appearance.fontSize')} · ${t('appearance.larger')}`,
+            'aria-label': `${t('appearance.fontSize')} · ${t('appearance.larger')}`,
+            onClick: () => {
+              if (fontSize < FONT_SCALE_STEPS.length - 1 && typeof onFontSize === 'function') onFontSize(fontSize + 1)
+            },
+          }, h(Icon, { name: 'plus', size: 12 }))))
+
+      const gapRow = h('div', { className: 'rk-theme-section' },
+        h('div', { className: 'rk-theme-title' }, t('appearance.paragraphSpacing')),
+        h('div', { className: 'rk-step-row' },
+          h('button', {
+            type: 'button',
+            className: 'rk-step-btn',
+            'data-readkit-paragraph-spacing': 'smaller',
+            disabled: paragraphGap <= 0,
+            title: `${t('appearance.paragraphSpacing')} · ${t('appearance.smaller')}`,
+            'aria-label': `${t('appearance.paragraphSpacing')} · ${t('appearance.smaller')}`,
+            onClick: () => {
+              if (paragraphGap > 0 && typeof onParagraphGap === 'function') onParagraphGap(paragraphGap - 1)
+            },
+          }, h(Icon, { name: 'minus', size: 12 })),
+          h('span', {
+            className: 'rk-step-value',
+            'data-readkit-paragraph-spacing-value': '',
+            'aria-live': 'polite',
+          }, t(GAP_LABEL_KEYS[paragraphGap] || GAP_LABEL_KEYS[STANDARD_STEP])),
+          h('button', {
+            type: 'button',
+            className: 'rk-step-btn',
+            'data-readkit-paragraph-spacing': 'larger',
+            disabled: paragraphGap >= PARAGRAPH_GAP_STEPS.length - 1,
+            title: `${t('appearance.paragraphSpacing')} · ${t('appearance.larger')}`,
+            'aria-label': `${t('appearance.paragraphSpacing')} · ${t('appearance.larger')}`,
+            onClick: () => {
+              if (paragraphGap < PARAGRAPH_GAP_STEPS.length - 1 && typeof onParagraphGap === 'function') {
+                onParagraphGap(paragraphGap + 1)
+              }
+            },
+          }, h(Icon, { name: 'plus', size: 12 }))))
+
+      return h('div', { className: 'rk-theme-wrap', ref: wrapRef },
+        h('button', {
+          type: 'button',
+          ref: triggerRef,
+          className: 'rk-btn rk-iconbtn',
+          'data-readkit-appearance-menu': '',
+          'data-readkit-theme-menu': '',
+          'aria-haspopup': 'dialog',
+          'aria-expanded': open ? 'true' : 'false',
+          'aria-label': `${t('appearance.title')} · ${t('appearance.hint')}`,
+          title: `${t('appearance.title')} · ${t('appearance.hint')}`,
+          onClick: () => setOpen(value => !value),
+        }, h(Icon, { name: 'type' }),
+          h('span', { className: 'rk-btn-label rk-theme-label' }, t('appearance.button'))),
+        open
+          ? h('div', {
+              className: 'rk-theme-pop',
+              role: 'dialog',
+              'aria-label': t('appearance.title'),
+              ref: popRef,
+              'data-readkit-appearance-popover': '',
+              'data-readkit-theme-popover': '',
+            },
+            h('div', { className: 'rk-theme-section' },
+              h('div', { className: 'rk-theme-title' }, t('appearance.background')),
+              h('div', {
+                className: 'rk-theme-options',
+                role: 'radiogroup',
+                'aria-label': t('appearance.background'),
+              }, themeChoices)),
+            fontRow,
+            gapRow)
+          : null)
     }
 
     function JobStrip({ t, type, job, onCancel, onDismiss, onRetry }) {
@@ -1838,7 +2218,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
     }
 
     /** 书架：所有书 + 进度 + 添加书籍。 */
-    function ShelfView({ t, onOpenBook, onOpenWordbook, onOpenReview }) {
+    function ShelfView({ t, appearanceMenu, onOpenBook, onOpenWordbook, onOpenReview }) {
       const [books, setBooks] = useState(null)
       const [failed, setFailed] = useState('')
       const [reloads, setReloads] = useState(0)
@@ -1940,6 +2320,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
           h('div', { className: 'rk-bar-context' },
             h('span', { className: 'rk-shelf-title' }, t('tab.title'))),
           h('div', { className: 'rk-bar-actions' },
+            appearanceMenu || null,
             h('button', {
               type: 'button',
               className: 'rk-btn',
@@ -2038,7 +2419,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
     }
 
     /** 一本书：目录、全书搜索、书签与章节列表；点章节进入阅读器。 */
-    function BookView({ t, bookId, lastNo, onBack, onOpenChapter }) {
+    function BookView({ t, appearanceMenu, bookId, lastNo, onBack, onOpenChapter }) {
       const [book, setBook] = useState(null)
       const [bookError, setBookError] = useState('')
       const [bookmarks, setBookmarks] = useState([])
@@ -2240,6 +2621,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
                 'data-readkit-result': '',
                 'data-chapter': result.no,
                 onClick: () => onOpenChapter(result.no, {
+                  no: result.no,
                   offset: result.offset,
                   length: result.length,
                 }),
@@ -2276,6 +2658,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
               ? h('span', { className: 'rk-bar-meta' }, `${doneCount}/${book?.chapters ?? toc.length} ${t('book.chapters')}`)
               : null,
           ),
+          appearanceMenu || null,
           h('button', {
             type: 'button',
             className: 'rk-btn rk-btn-danger-ghost',
@@ -2354,6 +2737,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
                           'data-readkit-bookmark': '',
                           'data-chapter': bookmark.no,
                           onClick: () => onOpenChapter(bookmark.no, {
+                            no: bookmark.no,
                             offset: bookmark.offset,
                             length: 0,
                           }),
@@ -2454,7 +2838,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
 
     /** 阅读器：顶部章节栏 + 模式 rail + 纸感阅读面；查词、学习、问问 AI、插图本与任务进度都在这里。 */
     function ReaderView({
-      t, bookId, no, jump, session,
+      t, appearanceMenu, bookId, no, jump, session,
       onBack, onSwitchChapter, onOpenIllustration,
       immersive, canImmersive, onToggleImmersive, onExitImmersive,
       jobs, onStartTranslate, onStartIllustrate, onCancelJob, onDismissJob, onRetryJob,
@@ -3396,6 +3780,8 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
         if (typeof window === 'undefined') return undefined
         const onKeyDown = (event) => {
           if (event.defaultPrevented || event.isComposing) return
+          const themePopoverOpen = typeof document !== 'undefined'
+            && Boolean(document.querySelector('[data-readkit-theme-popover]'))
           if (event.key === 'Escape') {
             if (askOpen) {
               event.preventDefault()
@@ -3409,6 +3795,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
               closeLookup()
               return
             }
+            if (themePopoverOpen) return
             if (immersive) {
               event.preventDefault()
               event.stopPropagation()
@@ -3416,7 +3803,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
             }
             return
           }
-          if (askOpen || lookup) return
+          if (askOpen || lookup || themePopoverOpen) return
           if (event.metaKey || event.ctrlKey || event.altKey) return
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
           const target = event.target
@@ -3803,6 +4190,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
             }, h(Icon, { name: bookmarked ? 'bookmarkFilled' : 'bookmark' }),
               h('span', { className: 'rk-btn-label' }, bookmarked ? t('bookmark.remove') : t('bookmark.add')))
           : null,
+        appearanceMenu || null,
         h('button', {
           type: 'button',
           className: 'rk-btn rk-immersive',
@@ -3886,7 +4274,12 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
                 illustrateJobRunning ? t('illustration.generate') : t('illustration.generate')))
         : null
 
-      const actionStrip = h('div', { className: 'rk-actions' },
+      const actionStrip = h('div', {
+        className: 'rk-actions',
+        'data-readkit-reader-actions': '',
+        role: 'group',
+        'aria-label': t('reader.actions'),
+      },
         h('button', {
           type: 'button',
           ref: askButtonRef,
@@ -4006,6 +4399,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
       return h('div', { className: 'rk-view rk-reader' },
         topBar,
         modeRail,
+        actionStrip,
         translateJob
           ? h(JobStrip, {
               t,
@@ -4042,7 +4436,6 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
             endNav,
           ),
         ),
-        actionStrip,
         lookupNode,
         askSheetNode,
       )
@@ -4055,6 +4448,26 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
       const [chapterRefresh, setChapterRefresh] = useState(0)
       const [jobs, setJobs] = useState({ translate: null, illustrate: null })
       const [immersive, setImmersive] = useState(false)
+      const [themeChoice, setThemeChoice] = useState(storedTheme)
+      const [fontSize, setFontSize] = useState(() => storedStep('readkit.fontScale', FONT_SCALE_STEPS))
+      const [paragraphGap, setParagraphGap] = useState(() => storedStep('readkit.paragraphGap', PARAGRAPH_GAP_STEPS))
+      const hostDark = useHostDark()
+      const theme = themeChoice || (hostDark ? 'night' : 'paper')
+      const chooseTheme = useCallback((value) => {
+        if (!THEME_VALUES.includes(value)) return
+        setThemeChoice(value)
+        writeStorage('readkit.theme', value)
+      }, [])
+      const chooseFontSize = useCallback((next) => {
+        const index = Math.max(0, Math.min(FONT_SCALE_STEPS.length - 1, Number(next)))
+        setFontSize(index)
+        writeStorage('readkit.fontScale', FONT_SCALE_STEPS[index])
+      }, [])
+      const chooseParagraphGap = useCallback((next) => {
+        const index = Math.max(0, Math.min(PARAGRAPH_GAP_STEPS.length - 1, Number(next)))
+        setParagraphGap(index)
+        writeStorage('readkit.paragraphGap', PARAGRAPH_GAP_STEPS[index])
+      }, [])
       const framesRef = useRef(frames)
       const jobsRef = useRef(jobs)
       const viewRef = useRef(current)
@@ -4475,12 +4888,23 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
         })
       }
 
+      const appearanceMenu = h(AppearanceMenu, {
+        t,
+        theme,
+        fontSize,
+        paragraphGap,
+        onSelectTheme: chooseTheme,
+        onFontSize: chooseFontSize,
+        onParagraphGap: chooseParagraphGap,
+      })
+
       // ---------------------------------------------------------- 视图
       let viewNode = null
       if (current.view === 'book') {
         viewNode = h(BookView, {
           key: `book:${current.bookId}`,
           t,
+          appearanceMenu,
           bookId: current.bookId,
           lastNo: lastNoByBook.current[current.bookId] ?? null,
           onBack: goBack,
@@ -4490,6 +4914,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
         viewNode = h(ReaderView, {
           key: `reader:${current.bookId}`,
           t,
+          appearanceMenu,
           bookId: current.bookId,
           no: current.no,
           jump: current.jump || null,
@@ -4524,6 +4949,7 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
         viewNode = h(ShelfView, {
           key: 'shelf',
           t,
+          appearanceMenu,
           onOpenBook: openBook,
           onOpenWordbook: () => pushFrame({ view: 'wordbook' }),
           onOpenReview: () => pushFrame({ view: 'review' }),
@@ -4535,6 +4961,13 @@ body[data-ds-dark-theme] .rk-ask-overlay{background:rgba(0,0,0,.52)}
         'data-readkit-panel': '',
         'data-readkit-view': current.view,
         'data-readkit-immersive-state': immersive ? 'on' : 'off',
+        'data-readkit-theme': theme,
+        'data-readkit-font-scale': String(FONT_SCALE_STEPS[fontSize]),
+        'data-readkit-paragraph-gap': String(PARAGRAPH_GAP_STEPS[paragraphGap]),
+        style: {
+          '--rk-font-scale': String(FONT_SCALE_STEPS[fontSize]),
+          '--rk-para-gap': `${PARAGRAPH_GAP_STEPS[paragraphGap]}em`,
+        },
       },
         h('style', null, CSS_TEXT),
         viewNode,
