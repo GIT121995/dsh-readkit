@@ -43,6 +43,17 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------ 学习层公共工具
     const LEARNING_BASE = '/readkit/api/learning'
     const STUDY_LEVELS = ['A2', 'B1', 'B2', 'C1', 'gk', 'cet4', 'cet6', 'ky']
+    // 由 apply(ctx) 注入读取当前 UI locale 的闭包；测试/旧宿主的 locale 服务缺 getLocale 时回落 zh。
+    let readActiveLocale = null
+    const learningLang = () => {
+      try {
+        const active = typeof readActiveLocale === 'function' ? readActiveLocale() : undefined
+        if (typeof active !== 'string' || active === '') return 'zh'
+        return active === 'zh' ? 'zh' : 'en'
+      } catch {
+        return 'zh'
+      }
+    }
     const learningUrl = (action, params) => {
       const query = new URLSearchParams()
       if (action) query.set('action', action)
@@ -52,6 +63,8 @@ window.__ModuleLoader__.load({
           query.set(key, String(value))
         }
       }
+      // 解释语言跟随当前 UI locale，且在请求时读取；调用方传入的 lang 也以当前 locale 为准。
+      query.set('lang', learningLang())
       const text = query.toString()
       return text ? `${LEARNING_BASE}?${text}` : LEARNING_BASE
     }
@@ -363,6 +376,11 @@ window.__ModuleLoader__.load({
         'study.mode.annotate': '难词注释',
         'study.mode.mixed': '中英混读',
         'study.modeLabel': '学习模式',
+        'study.directionLabel': '混读方向',
+        'study.direction.zhEn': '中混英',
+        'study.direction.enZh': '英混中',
+        'study.direction.zhEnTitle': '中文底本，英文替换',
+        'study.direction.enZhTitle': '英文原章底本，中文替换',
         'study.level': '等级',
         'study.ratio': '比例',
         'study.ratioHint': '仅中英混读使用，5-30',
@@ -378,6 +396,7 @@ window.__ModuleLoader__.load({
         'study.warningFallback': '部分段落未能生成标记，已回退为底本文本（{count} 段）。',
         'study.stats.annotate': '标注 {replacements} 处 · 词数 {words} · 覆盖率 {coverage}%',
         'study.stats.mixed': '替换 {replacements} 处 · 替换中文字 {replacedZhChars}/{totalZhChars} · 覆盖率 {coverage}%',
+        'study.stats.mixedEnZh': '替换 {replacements} 处 · 替换英文词 {replacedWords}/{totalWords} · 覆盖率 {coverage}%',
         'study.stats.fallback': '回退 {fallbackBlocks} 段',
         'study.stats.none': '没有可显示的统计。',
         'study.level.A2': 'A2 入门',
@@ -518,6 +537,11 @@ window.__ModuleLoader__.load({
         'study.mode.annotate': 'Word glosses',
         'study.mode.mixed': 'Mixed Chinese-English',
         'study.modeLabel': 'Study mode',
+        'study.directionLabel': 'Mixed direction',
+        'study.direction.zhEn': 'Chinese + English',
+        'study.direction.enZh': 'English + Chinese',
+        'study.direction.zhEnTitle': 'Chinese base, English replacements',
+        'study.direction.enZhTitle': 'English source base, Chinese replacements',
         'study.level': 'Level',
         'study.ratio': 'Ratio',
         'study.ratioHint': 'Used by mixed mode, 5-30',
@@ -533,6 +557,7 @@ window.__ModuleLoader__.load({
         'study.warningFallback': 'Some blocks could not be marked and fell back to the source text ({count} blocks).',
         'study.stats.annotate': '{replacements} marks · {words} words · {coverage}% coverage',
         'study.stats.mixed': '{replacements} replacements · {replacedZhChars}/{totalZhChars} Chinese characters replaced · {coverage}% coverage',
+        'study.stats.mixedEnZh': '{replacements} replacements · {replacedWords}/{totalWords} English words replaced · {coverage}% coverage',
         'study.stats.fallback': '{fallbackBlocks} fallback blocks',
         'study.stats.none': 'No stats to show.',
         'study.level.A2': 'A2 Beginner',
@@ -1041,13 +1066,13 @@ window.__ModuleLoader__.load({
         h('div', { style: styles.learningActions },
           h('a', {
             'data-readkit-export-anki': '',
-            href: '/readkit/api/learning?action=export&format=anki',
+            href: learningUrl('export', { format: 'anki' }),
             download: 'readkit-anki.txt',
             style: styles.linkButton,
           }, t('wordbook.exportAnki')),
           h('a', {
             'data-readkit-export-csv': '',
-            href: '/readkit/api/learning?action=export&format=csv',
+            href: learningUrl('export', { format: 'csv' }),
             download: 'readkit-wordbook.csv',
             style: styles.linkButton,
           }, t('wordbook.exportCsv')),
@@ -1821,6 +1846,7 @@ window.__ModuleLoader__.load({
       const [lookup, setLookup] = useState(null)
       const [studyOpen, setStudyOpen] = useState(false)
       const [studyMode, setStudyMode] = useState('annotate')
+      const [studyDirection, setStudyDirection] = useState('zh-en')
       const [studyLevel, setStudyLevel] = useState('B1')
       const [studyRatio, setStudyRatio] = useState('12')
       const [studyConfig, setStudyConfig] = useState(null)
@@ -1926,15 +1952,25 @@ window.__ModuleLoader__.load({
       const sourceBlocks = Array.isArray(data?.blocks) ? data.blocks : (text ? [text] : [])
       const showTranslate = Boolean(data && !data.error && !hasTranslation && language !== 'zh')
       const translatedTitle = typeof translation?.title === 'string' ? translation.title.trim() : ''
-      // 学习模式可用性：英文原章可标难词；中文原章或就绪译文可做中英混读。
+      // 学习模式可用性：英文原章可标难词；中混英需中文原章或就绪译文，英混中需英文原章。
       const chapterReady = Boolean(data && !data.error)
       const canAnnotateStudy = chapterReady && language !== 'zh'
-      const canMixedStudy = chapterReady && (language === 'zh' || hasTranslation)
+      const canMixedZhEn = chapterReady && (language === 'zh' || hasTranslation)
+      const canMixedEnZh = chapterReady && language !== 'zh'
+      const canMixedStudy = canMixedZhEn || canMixedEnZh
       const studyAvailable = canAnnotateStudy || canMixedStudy
       const studyLlmReady = studyConfigState === 'ready' && studyConfig?.llmAvailable === true
+      const studyDirectionAvailable = (studyDirection === 'en-zh' && canMixedEnZh)
+        || (studyDirection === 'zh-en' && canMixedZhEn)
       const studyModeUsable = (studyMode === 'annotate' && canAnnotateStudy)
-        || (studyMode === 'mixed' && canMixedStudy)
+        || (studyMode === 'mixed' && canMixedStudy && studyDirectionAvailable)
       const canGenerateStudy = studyLlmReady && !studyGenerating && studyModeUsable
+
+      // 章节或译文变化后，当前混读方向不可用时回落到可用方向。
+      useEffect(() => {
+        if (studyDirection === 'zh-en' && !canMixedZhEn && canMixedEnZh) setStudyDirection('en-zh')
+        else if (studyDirection === 'en-zh' && !canMixedEnZh && canMixedZhEn) setStudyDirection('zh-en')
+      }, [studyDirection, canMixedZhEn, canMixedEnZh])
 
       // 章节数据到达后，把不可用的翻译模式回退到原文。
       useEffect(() => {
@@ -2235,6 +2271,7 @@ window.__ModuleLoader__.load({
         if (!studyAvailable) return
         setStudyOpen(true)
         setStudyMode(canAnnotateStudy ? 'annotate' : 'mixed')
+        setStudyDirection(canMixedZhEn ? 'zh-en' : 'en-zh')
         setStudyError('')
         setStudyConfig(null)
         fetchStudyConfig()
@@ -2255,13 +2292,15 @@ window.__ModuleLoader__.load({
         if (studyGenerating || !canGenerateStudy) return
         const modeValue = studyMode === 'mixed' ? 'mixed' : 'annotate'
         if (modeValue === 'annotate' && !canAnnotateStudy) return
-        if (modeValue === 'mixed' && !canMixedStudy) return
+        if (modeValue === 'mixed' && (!canMixedStudy || !studyDirectionAvailable)) return
         const level = STUDY_LEVELS.includes(studyLevel) ? studyLevel : 'B1'
         let ratio = null
         if (modeValue === 'mixed') {
           const parsed = Math.round(Number(studyRatio))
           ratio = Number.isFinite(parsed) ? Math.min(30, Math.max(5, parsed)) : 12
         }
+        const payload = { id, no, mode: modeValue, level, ratio }
+        if (modeValue === 'mixed') payload.direction = studyDirection
         const token = ++studyToken.current
         const chapterNo = no
         setStudyGenerating(true)
@@ -2270,7 +2309,7 @@ window.__ModuleLoader__.load({
           const response = await fetch(learningUrl('generate'), {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ id, no, mode: modeValue, level, ratio }),
+            body: JSON.stringify(payload),
           })
           const data = await response.json().catch(() => null)
           if (!aliveRef.current || latestNo.current !== chapterNo || studyToken.current !== token) return
@@ -2531,10 +2570,20 @@ window.__ModuleLoader__.load({
               ? studyResult.stats
               : null
             const resultMode = studyResult?.mode === 'mixed' ? 'mixed' : 'annotate'
+            const resultDirection = resultMode === 'mixed' && studyResult?.direction === 'en-zh'
+              ? 'en-zh'
+              : 'zh-en'
             let statsText = ''
             if (studyResult) {
               if (!resultStats) {
                 statsText = t('study.stats.none')
+              } else if (resultMode === 'mixed' && resultDirection === 'en-zh') {
+                statsText = fill(t('study.stats.mixedEnZh'), {
+                  replacements: resultStats.replacements ?? 0,
+                  replacedWords: resultStats.replacedWords ?? 0,
+                  totalWords: resultStats.totalWords ?? 0,
+                  coverage: resultStats.coverage ?? 0,
+                })
               } else if (resultMode === 'mixed') {
                 statsText = fill(t('study.stats.mixed'), {
                   replacements: resultStats.replacements ?? 0,
@@ -2583,6 +2632,45 @@ window.__ModuleLoader__.load({
                 },
               }, t('study.mode.mixed')))
             }
+            const studyDirectionButtons = []
+            if (studyMode === 'mixed') {
+              if (canMixedZhEn) {
+                studyDirectionButtons.push(h('button', {
+                  key: 'zh-en',
+                  type: 'button',
+                  'data-readkit-study-direction': 'zh-en',
+                  'aria-pressed': studyDirection === 'zh-en' ? 'true' : 'false',
+                  title: t('study.direction.zhEnTitle'),
+                  onClick: () => setStudyDirection('zh-en'),
+                  style: {
+                    ...styles.modeButton,
+                    ...(studyDirection === 'zh-en' ? styles.modeButtonActive : {}),
+                  },
+                }, t('study.direction.zhEn')))
+              }
+              if (canMixedEnZh) {
+                studyDirectionButtons.push(h('button', {
+                  key: 'en-zh',
+                  type: 'button',
+                  'data-readkit-study-direction': 'en-zh',
+                  'aria-pressed': studyDirection === 'en-zh' ? 'true' : 'false',
+                  title: t('study.direction.enZhTitle'),
+                  onClick: () => setStudyDirection('en-zh'),
+                  style: {
+                    ...styles.modeButton,
+                    ...(studyDirection === 'en-zh' ? styles.modeButtonActive : {}),
+                  },
+                }, t('study.direction.enZh')))
+              }
+            }
+            const studyDirectionGroup = studyMode === 'mixed' && studyDirectionButtons.length > 0
+              ? h('div', {
+                  role: 'group',
+                  'aria-label': t('study.directionLabel'),
+                  'data-readkit-study-directions': '',
+                  style: styles.modeGroup,
+                }, studyDirectionButtons)
+              : null
             return h('div', { 'data-readkit-study': '', style: styles.studyView },
               h('div', { style: styles.studyBar },
                 h('button', {
@@ -2599,6 +2687,7 @@ window.__ModuleLoader__.load({
               h('div', { style: styles.studyControls },
                 h('div', { role: 'group', 'aria-label': t('study.modeLabel'), style: styles.modeGroup },
                   studyModeButtons),
+                studyDirectionGroup,
                 h('label', { style: styles.studyField },
                   h('span', { style: styles.meta }, t('study.level')),
                   h('select', {
@@ -2681,11 +2770,19 @@ window.__ModuleLoader__.load({
                                 'data-hint': token.hint,
                                 title: token.hint,
                                 onClick: () => {
-                                  triggerLookup(token.visible, {
-                                    force: true,
-                                    gloss: token.hint,
-                                    sentence: plainBlock,
-                                  })
+                                  if (resultMode === 'mixed' && resultDirection === 'en-zh') {
+                                    triggerLookup(token.hint, {
+                                      force: true,
+                                      gloss: token.visible,
+                                      sentence: plainBlock,
+                                    })
+                                  } else {
+                                    triggerLookup(token.visible, {
+                                      force: true,
+                                      gloss: token.hint,
+                                      sentence: plainBlock,
+                                    })
+                                  }
                                 },
                                 style: styles.studyMark,
                               }, token.visible)
@@ -2831,6 +2928,8 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'locale', 'sessions', 'uiWorkspace'],
       apply(ctx) {
         report('module')
+        // 解释语言跟随当前 UI locale：每次请求时通过宿主 locale 服务读取，不缓存初始值。
+        readActiveLocale = () => ctx?.locale?.getLocale?.()?.active
 
         // 一键问 AI：在当前工作区新建对话，把“帮读这一章”的提示发给它，再切过去。
         const askAI = async ({ workspaceId, prompt, shouldOpen }) => {
