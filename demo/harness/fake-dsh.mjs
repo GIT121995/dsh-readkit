@@ -39,7 +39,7 @@ const PENDULUM = {
     pos: 'noun',
     meaning_zh: 'a weight hung from a fixed point that swings back and forth, especially the swinging part of a clock',
     example_en: "The clock's old pendulum swung slower every year.",
-    example_zh: "The clock's old pendulum swung slower every year.",
+    example_zh: '那只老钟的钟摆一年比一年摆得慢。',
     mnemonic: 'A pendulum swings to and fro; that is how a clock keeps time.',
   },
 }
@@ -407,7 +407,7 @@ export function createFakeDsh() {
                 pos: 'noun',
                 meaning_zh: `a demo entry for "${word}"`,
                 example_en: `The demo book mentions ${word}.`,
-                example_zh: `The demo book mentions ${word}.`,
+                example_zh: `演示书里提到了 ${word}。`,
                 mnemonic: 'A demo entry produced offline.',
               },
             }

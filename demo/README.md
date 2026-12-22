@@ -85,11 +85,11 @@ node demo/record-demo.mjs --help
 
 | 文件 | 说明 |
 |---|---|
-| `media/readkit-demo.zh.gif` | 中文 UI + 中文字幕；1200×720，46 帧，14.13 s，537,353 B（0.51 MB） |
-| `media/readkit-demo.en.gif` | English UI + English captions；1200×720，48 帧，13.98 s，543,730 B（0.52 MB） |
+| `media/readkit-demo.zh.gif` | 中文 UI + 中文字幕；1200×720，48 帧，13.66 s，3,292,896 B（3.14 MB） |
+| `media/readkit-demo.en.gif` | English UI + English captions；1200×720，47 帧，13.97 s，3,042,119 B（2.90 MB） |
 | `media/readkit-demo.zh.png` / `.en.png` | 首帧海报（可作为封面图） |
 
-当前成片中文版约 14.13 秒，英文版约 13.98 秒；文件约 0.5 MB 量级。重新录制时编码器/调色板或布局可能带来少量字节和时长变化，以实际输出为准。分镜和字幕见 `storyboard.md`。
+当前成片中文版约 13.66 秒，英文版约 13.97 秒。编码器现在对每个 distinct 帧写完整帧 + 每帧 256 色调色板，不再使用透明增量帧；这消除了停留帧里上一场景的旧像素残影，代价是两版各约 2.9–3.1 MB（此前透明增量版约 0.5 MB）。重新录制时编码器/调色板或布局可能带来少量字节和时长变化，以实际输出为准。分镜和字幕见 `storyboard.md`。
 
 ## 隐私与维护
 
