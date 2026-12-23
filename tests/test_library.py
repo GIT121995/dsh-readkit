@@ -61,3 +61,16 @@ class LibraryTests(unittest.TestCase):
     def test_nested_backup_rejected(self):
         with self.assertRaises(SystemExit):
             self.copy("backup", self.library, self.library / "backup")
+
+    def test_noncanonical_parent_is_not_a_link(self):
+        alias = self.library / ".." / "library"
+        self.assertEqual(engine.library_snapshot(alias), engine.library_snapshot(self.library.resolve()))
+
+    def test_link_inside_library_is_rejected(self):
+        try:
+            (self.notes / "linked.txt").symlink_to(self.src)
+        except OSError as error:
+            self.skipTest(f"Creating symlinks unavailable: {error}")
+        with self.assertRaises(SystemExit):
+            self.copy("backup", self.library, self.backup)
+        self.assertFalse(self.backup.exists())

@@ -2337,6 +2337,11 @@ def cmd_illustrate(args):
 
 def library_snapshot(root: Path) -> dict:
     """Inventory regular files and empty directories without following links."""
+    # Windows TEMP may use an 8.3 alias. Walk from the canonical parent so
+    # ordinary descendants don't look like links when resolve expands it.
+    if root.is_symlink():
+        sys.exit(f"请先移出链接目录或文件：{root}")
+    root = root.resolve(strict=True)
     entries = {}
     for directory, dirs, files in os.walk(root, onerror=lambda error: sys.exit(str(error))):
         for name in dirs + files:
