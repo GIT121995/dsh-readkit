@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0-rc.1 · Reading in DSH
+## v0.6.0 · Reading in DSH
 
 - Resume a chapter from the shelf, restore its paragraph after reflow, and remember reading mode and study preferences per edition.
 - Mark chapters read or undo the mark at the end of a chapter. Note counts and CLI study progress remain separate.
