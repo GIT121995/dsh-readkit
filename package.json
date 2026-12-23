@@ -1,6 +1,6 @@
 {
   "name": "dsh-readkit",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "type": "module",
   "description": "DeepSeek Harness plugin that turns local books into searchable chapters and reads them Feynman-style: readkit / readkit_pages / readkit_translate / readkit_illustrate tools plus a Reading library sidebar panel (Chinese translations, illustrated editions, word lookup and pronunciation, wordbook, FSRS review, Anki/CSV export, word glosses and mixed Chinese-English reading; reuses DSH model and speech services).",
   "license": "SEE LICENSE IN LICENSE",
@@ -60,6 +60,7 @@
     "readkit/illustrate"
   ],
   "scripts": {
+    "test": "node --test && python -m unittest discover -s tests",
     "check": "node --check index.js && node --check client.js && node --check learning.js && node --check studio-llm.js && node --check studio.js && node --check illustrator.js"
   },
   "dsh": {

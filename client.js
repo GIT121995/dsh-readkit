@@ -28,6 +28,7 @@ window.__ModuleLoader__.load({
     const WARNING_KEYS = {
       SCANNED_PDF: 'import.warnScanned',
       LOW_TEXT: 'import.warnLowText',
+      KEPT_BOTH: 'import.keptBoth',
       OCR_USED: 'import.warnOcr',
     }
     const fill = (template, values) => String(template).replace(/\{(\w+)\}/g, (match, key) => (
@@ -379,6 +380,7 @@ window.__ModuleLoader__.load({
         'common.retry': '重试',
         'common.close': '关闭',
         'shelf.loading': '读取书库…',
+        'shelf.upgradeRisk': '书库位于插件目录。升级前请备份书库，并把 library 配置到独立目录。',
         'shelf.empty': '书库是空的。点右上角“添加书籍”导入一本。',
         'shelf.back': '书架',
         'shelf.backTitle': '返回书架',
@@ -464,9 +466,10 @@ window.__ModuleLoader__.load({
         'import.errorUnauthorized': '登录状态已失效，请刷新页面后重试。',
         'import.errorNetwork': '无法连接本机服务，请刷新页面后重试。',
         'import.errorGeneric': '导入失败，请稍后重试。',
-        'import.errorNoText': '没有提取到可读文字（可能是扫描版 PDF，且 OCR 未能识别）：请安装或切换 OCR 引擎——RapidOCR（pip install rapidocr onnxruntime）、macOS Apple Vision（pip install pyobjc-framework-Vision pyobjc-framework-Quartz）或系统 Tesseract，可用 READKIT_OCR_ENGINE 指定引擎或优先级链；也可用 readkit_pages 渲染页面转录为 Markdown 再导入。切出 0 章时会拒绝导入并清理空书目录。',
+        'import.errorNoText': '没有提取到可读文字（可能是扫描版 PDF，且 OCR 未能识别）：请安装或切换 OCR 引擎——RapidOCR（pip install rapidocr onnxruntime）、macOS Apple Vision（pip install pyobjc-framework-Vision pyobjc-framework-Quartz）或系统 Tesseract，可用 READKIT_OCR_ENGINE 指定引擎或优先级链；也可用 readkit_pages 渲染页面转录为 Markdown 再导入。未导入任何章节，已有书籍不受影响。',
         'import.warnScanned': '疑似扫描版：几乎没有可提取的文字，当前只导入了极少量内容。扫描页需要先转写为文字再导入。',
         'import.warnLowText': '提取到的文字很少，可能是加密、图片版或提取失败。',
+        'import.keptBoth': '已保留同名书及其学习记录，新书已另存。',
         'import.warnOcr': '已用 OCR 识别扫描页；识别结果可能有少量错误，建议对照原文。',
         'import.warnOther': '导入时出现提示，请检查书籍内容。',
         'search.placeholder': '搜索全书…',
@@ -627,6 +630,7 @@ window.__ModuleLoader__.load({
         'common.retry': 'Retry',
         'common.close': 'Close',
         'shelf.loading': 'Loading library…',
+        'shelf.upgradeRisk': 'This library is inside the plugin folder. Back it up before upgrades and configure library outside the plugin.',
         'shelf.empty': 'The library is empty. Use Add book above to import one.',
         'shelf.back': 'Shelf',
         'shelf.backTitle': 'Back to the bookshelf',
@@ -712,9 +716,10 @@ window.__ModuleLoader__.load({
         'import.errorUnauthorized': 'Your sign-in has expired. Refresh the page and try again.',
         'import.errorNetwork': 'Could not reach the local service. Refresh the page and try again.',
         'import.errorGeneric': 'Import failed. Try again.',
-        'import.errorNoText': 'No readable text could be extracted (the PDF may be scanned and OCR found no text). Install or switch an OCR engine: RapidOCR (pip install rapidocr onnxruntime), macOS Apple Vision (pip install pyobjc-framework-Vision pyobjc-framework-Quartz), or system Tesseract; use READKIT_OCR_ENGINE to choose an engine or a priority chain. Alternatively, render the pages with readkit_pages, transcribe them to Markdown, and import again. Imports that yield zero chapters are rejected and the empty book directory is removed.',
+        'import.errorNoText': 'No readable text could be extracted (the PDF may be scanned and OCR found no text). Install or switch an OCR engine: RapidOCR (pip install rapidocr onnxruntime), macOS Apple Vision (pip install pyobjc-framework-Vision pyobjc-framework-Quartz), or system Tesseract; use READKIT_OCR_ENGINE to choose an engine or a priority chain. Alternatively, render the pages with readkit_pages, transcribe them to Markdown, and import again. No chapters were imported. Existing books are unchanged.',
         'import.warnScanned': 'Likely a scanned PDF: almost no text could be extracted, so only a minimal amount was imported. Scanned pages need to be transcribed to text before importing.',
         'import.warnLowText': 'Very little text was extracted. The file may be encrypted, image-based, or failed to extract.',
+        'import.keptBoth': 'Saved as a separate book. The original and its study records are unchanged.',
         'import.warnOcr': 'Scanned pages were read with OCR; the text may contain a few recognition errors—check against the original.',
         'import.warnOther': 'The import returned a notice; check the book content.',
         'search.placeholder': 'Search this book…',
@@ -2220,6 +2225,7 @@ window.__ModuleLoader__.load({
     /** 书架：所有书 + 进度 + 添加书籍。 */
     function ShelfView({ t, appearanceMenu, onOpenBook, onOpenWordbook, onOpenReview }) {
       const [books, setBooks] = useState(null)
+      const [inPackage, setInPackage] = useState(false)
       const [failed, setFailed] = useState('')
       const [reloads, setReloads] = useState(0)
       const [importing, setImporting] = useState('')
@@ -2233,7 +2239,7 @@ window.__ModuleLoader__.load({
         let live = true
         fetch('/readkit/api/books')
           .then(response => response.json())
-          .then(data => { if (live) { setBooks(data.books ?? []); setFailed('') } })
+          .then(data => { if (live) { setBooks(data.books ?? []); setInPackage(Boolean(data.inPackage)); setFailed('') } })
           .catch(error => { if (live) setFailed(String(error)) })
         return () => { live = false }
       }, [reloads])
@@ -2355,8 +2361,9 @@ window.__ModuleLoader__.load({
             if (file) addBook(file)
           },
         }),
-        (status || importError || added?.warnings?.length || removeError)
+        (inPackage || status || importError || added?.warnings?.length || removeError)
           ? h('div', { className: 'rk-messages' },
+              inPackage ? h('div', { className: 'rk-warning', role: 'status' }, t('shelf.upgradeRisk')) : null,
               status ? h('div', { className: 'rk-status', role: 'status' }, status) : null,
               added?.warnings?.length
                 ? h('div', { role: 'alert' },

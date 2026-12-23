@@ -86,14 +86,15 @@ function clearBookTextCache() {
 /**
  * 把一次工具调用翻译成 readkit 的命令行参数。
  * @param {Record<string, unknown>} args
+ * @param {string} library
  * @returns {string[]}
  */
-function toArgv(args) {
+function toArgv(args, library) {
   const { action, file, book, query, chapter, head, lang } = args
   switch (action) {
     case 'ingest':
       if (!file) throw new Error('ingest 需要 file 参数（书籍文件的绝对路径）')
-      return ['ingest', file]
+      return ['ingest', file, '--out', library, '--report-id']
     case 'search':
       if (!book) throw new Error('search 需要 book 参数（书目录）')
       if (!query) throw new Error('search 需要 query 参数')
@@ -247,7 +248,7 @@ async function listBooks(library) {
         title: meta.book ?? entry.name,
         chars: meta.chars ?? 0,
         chapters: meta.chapters ?? (meta.toc?.length ?? 0),
-        done: done.size,
+        done: (meta.toc ?? []).filter(chapter => done.has(chapter.no)).length,
       })
     } catch {
       // 不是 readkit 书目录，跳过
@@ -742,37 +743,6 @@ function briefError(error) {
 }
 
 /**
- * 按 00_meta.json 的 source 找到刚入库的书（避免从输出里猜目录名）。
- * @param {string} library
- * @param {string} source
- * @returns {Promise<string | undefined>}
- */
-async function bookIdBySource(library, source) {
-  const normalize = (value) => {
-    const resolved = path.resolve(value).replace(/\\/g, '/')
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
-  }
-  const wanted = normalize(source)
-  let entries
-  try {
-    entries = await readdir(library, { withFileTypes: true })
-  } catch {
-    return undefined
-  }
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
-    try {
-      const dir = path.join(library, entry.name)
-      const meta = JSON.parse(await readFile(path.join(dir, '00_meta.json'), 'utf8'))
-      if (meta.source && normalize(String(meta.source)) === wanted) return entry.name
-    } catch {
-      // 不是 readkit 书目录，跳过
-    }
-  }
-  return undefined
-}
-
-/**
  * 同步注册 readkit 的运行时技能。优先读取英文技能文件 SKILL.en.md，
  * 读取失败时回退到 SKILL.md；两者都缺失或没有 skills 服务时跳过，
  * 不能影响插件加载；旧 fake ctx（无 skills / 无 inject）也能正常 apply。
@@ -1178,53 +1148,30 @@ async function handleImport(req, res, config) {
       await writeFile(file, bytes)
       let output
       try {
-        output = await callPython(config, ['ingest', file, '--out', config.library], undefined, IMPORT_TIMEOUT)
+        output = await callPython(config, toArgv({ action: 'ingest', file }, config.library), undefined, IMPORT_TIMEOUT)
       } catch (error) {
+        if (briefError(error).startsWith('NO_TEXT:')) {
+          sendNodeJson(res, 400, { ok: false, code: 'NO_TEXT', error: briefError(error) })
+          return
+        }
         if (error && typeof error === 'object') error.code = 'INGEST_FAILED'
         throw error
       } finally {
         clearBookTextCache()
       }
-      let id = await bookIdBySource(config.library, file)
-      if (!id) {
-        const match = /^\s*输出\s+(.+?)\s*$/m.exec(output)
-        if (match) id = path.basename(match[1].trim())
-      }
-      let book = null
-      if (id) {
-        let meta = null
-        try {
-          meta = JSON.parse(await readFile(path.join(config.library, id, '00_meta.json'), 'utf8'))
-        } catch {
-          meta = null
-        }
-        if (meta) {
-          const chapterCount = meta.chapters ?? (meta.toc?.length ?? 0)
-          if (!(Number(chapterCount) > 0)) {
-            // 0 章书（典型是纯图片扫描版 PDF）不留在书库；只清理刚入库的副本。
-            await rm(path.join(config.library, id), { recursive: true, force: true })
-            clearBookTextCache()
-            sendNodeJson(res, 400, {
-              ok: false,
-              code: 'NO_TEXT',
-              error: '没有提取到可读文字（可能是扫描版 PDF）；请确认 OCR 引擎可用（Windows 内置 OCR，或 pip install rapidocr onnxruntime），也可以先用 readkit_pages 渲染页面转录为 Markdown 再导入',
-            })
-            return
-          }
-          const warnings = []
-          const ocr = meta.extract?.ocr
-          if (meta.extract?.scanned && !ocr) warnings.push('SCANNED_PDF')
-          if ((meta.chars ?? 0) < 500 && !ocr) warnings.push('LOW_TEXT')
-          if (ocr) warnings.push('OCR_USED')
-          book = {
-            id,
-            title: meta.book ?? id,
-            chars: meta.chars ?? 0,
-            chapters: chapterCount,
-            warnings,
-          }
-        }
-      }
+      const marker = output.lastIndexOf('\nREADKIT_ID=')
+      if (marker < 0) throw new Error('Missing published book ID')
+      const id = JSON.parse(output.slice(marker + '\nREADKIT_ID='.length))
+      output = output.slice(0, marker).trimEnd()
+      const dir = bookDir(config.library, id)
+      const meta = JSON.parse(await readFile(path.join(dir, '00_meta.json'), 'utf8'))
+      const warnings = []
+      if (meta.keptBoth) warnings.push('KEPT_BOTH')
+      const ocr = meta.extract?.ocr
+      if (meta.extract?.scanned && !ocr) warnings.push('SCANNED_PDF')
+      if ((meta.chars ?? 0) < 500 && !ocr) warnings.push('LOW_TEXT')
+      if (ocr) warnings.push('OCR_USED')
+      const book = { id, title: meta.book, chars: meta.chars, chapters: meta.chapters, warnings }
       sendNodeJson(res, 200, { ok: true, book, output })
     } catch (error) {
       sendNodeJson(res, 400, {
@@ -1262,11 +1209,11 @@ function json(value, status = 200) {
  * @param {{root?: string, python?: string, library?: string}} [config]
  */
 export function apply(ctx, config = {}) {
-  const root = config.root ?? DEFAULT_READKIT_ROOT
+  const root = path.resolve(config.root ?? DEFAULT_READKIT_ROOT)
   const resolved = {
     root,
     python: config.python ?? 'python',
-    library: config.library ?? path.join(root, 'library'),
+    library: path.resolve(config.library ?? path.join(root, 'library')),
   }
   registerRuntimeSkills(ctx, root)
 
@@ -1313,7 +1260,7 @@ export function apply(ctx, config = {}) {
     async execute(args, exec) {
       try {
         const timeout = args.action === 'ingest' ? IMPORT_TIMEOUT : undefined
-        const text = await callPython(resolved, toArgv(args), exec?.signal, timeout)
+        const text = await callPython(resolved, toArgv(args, resolved.library), exec?.signal, timeout)
         return { text }
       } finally {
         if (args.action === 'ingest') clearBookTextCache()
@@ -1453,7 +1400,9 @@ export function apply(ctx, config = {}) {
       const params = new URL(request.url).searchParams
       try {
         if (tail === '' || tail === 'books') {
-          return json({ books: await listBooks(resolved.library), library: resolved.library })
+          const relative = path.relative(PACKAGE_ROOT, resolved.library)
+          const inPackage = !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..'
+          return json({ books: await listBooks(resolved.library), library: resolved.library, inPackage })
         }
         if (tail === 'book') {
           return json(await readBook(resolved.library, params.get('id') ?? ''))

@@ -1449,37 +1449,63 @@ def cmd_ingest(args):
     if chapters is None:
         chapters = split_chapters(text, min_chars=args.min_chars, max_chars=args.max_chars)
     chapters = polish_titles(chapters)
-    title = safe_name(src.stem)
-    out = Path(args.out) / title
-    chdir = out / "chapters"
-    chdir.mkdir(parents=True, exist_ok=True)
-    for old in chdir.glob("*.md"):
-        old.unlink()
+    if not chapters or not any(body.strip() for _, body in chapters):
+        sys.exit("NO_TEXT: 没有提取到可读文字，请检查文件或 OCR 配置")
 
-    index = []
-    for i, (ctitle, body) in enumerate(chapters, 1):
-        fname = f"{i:02d}_{safe_name(ctitle)}.md"
-        (chdir / fname).write_text(f"# {ctitle}\n\n{body}\n", encoding="utf-8")
-        entry = {"no": i, "title": ctitle, "file": fname, "chars": len(body)}
-        if page_ranges is not None:
-            entry["pages"] = page_ranges[i - 1]
-        index.append(entry)
+    # Stage below a private parent so neither the shelf nor a failed import
+    # can see a partially written book. Rename stays on the same filesystem.
+    library = Path(args.out)
+    staging = library / ".readkit" / "imports"
+    staging.mkdir(parents=True, exist_ok=True)
+    title = re.sub(r"\.{2,}", "_", safe_name(src.stem)).strip(". ") or "untitled"
+    with tempfile.TemporaryDirectory(dir=staging) as tmp:
+        pending = Path(tmp) / "book"
+        chdir = pending / "chapters"
+        chdir.mkdir(parents=True)
+        index = []
+        for i, (ctitle, body) in enumerate(chapters, 1):
+            fname = f"{i:02d}_{safe_name(ctitle)}.md"
+            (chdir / fname).write_text(f"# {ctitle}\n\n{body}\n", encoding="utf-8")
+            entry = {"no": i, "title": ctitle, "file": fname, "chars": len(body)}
+            if page_ranges is not None:
+                entry["pages"] = page_ranges[i - 1]
+            index.append(entry)
 
-    meta = {
-        "source": str(src),
-        "book": title,
-        "format": ext.lstrip("."),
-        "extract": info,
-        "chars": len(text),
-        "chapters": len(index),
-        "avg_chars": round(len(text) / max(len(index), 1)),
-        "warnings": warnings,
-        "toc": index,
-    }
-    (out / "00_meta.json").write_text(
-        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+        meta = {
+            "source": str(src),
+            "book": title,
+            "format": ext.lstrip("."),
+            "extract": info,
+            "chars": len(text),
+            "chapters": len(index),
+            "avg_chars": round(len(text) / max(len(index), 1)),
+            "warnings": warnings,
+            "toc": index,
+        }
 
+        version = 1
+        while True:
+            name = title if version == 1 else f"{title} ({version})"
+            out = library / name
+            if not os.path.lexists(out):
+                meta["book"] = name
+                meta["keptBoth"] = version > 1
+                (pending / "00_meta.json").write_text(
+                    json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                try:
+                    # Concurrent winners publish non-empty directories. A rename
+                    # cannot replace one, even if both writers saw a free name.
+                    pending.rename(out)
+                    break
+                except OSError:
+                    if not os.path.lexists(out):
+                        raise
+            version += 1
+
+    if version > 1:
+        print(f"同名书已保留，本次另存为 {name}")
+    title = name
     print(f"\n✅ {title}")
     print(f"   格式 {ext[1:]} · 提取器 {info.get('extractor')}")
     print(f"   总字数 {len(text):,} · 切出 {len(index)} 章 · 平均 {meta['avg_chars']:,} 字/章")
@@ -1493,6 +1519,8 @@ def cmd_ingest(args):
         print(f"   {c['no']:>3}. {c['title'][:38]:<40} {c['chars']:>8,}")
     if len(index) > 25:
         print(f"   ... 其余 {len(index) - 25} 章见 00_meta.json")
+    if args.report_id:
+        print("READKIT_ID=" + json.dumps(name))
     return out
 
 
@@ -2307,13 +2335,77 @@ def cmd_illustrate(args):
     sys.exit(f"未知 illustrate 操作：{action}")
 
 
+def library_snapshot(root: Path) -> dict:
+    """Inventory regular files and empty directories without following links."""
+    # Windows TEMP may use an 8.3 alias. Walk from the canonical parent so
+    # ordinary descendants don't look like links when resolve expands it.
+    if root.is_symlink():
+        sys.exit(f"请先移出链接目录或文件：{root}")
+    root = root.resolve(strict=True)
+    entries = {}
+    for directory, dirs, files in os.walk(root, onerror=lambda error: sys.exit(str(error))):
+        for name in dirs + files:
+            item = Path(directory) / name
+            if item.is_symlink() or item.resolve() != item.absolute():
+                sys.exit(f"请先移出链接目录或文件：{item}")
+            if not item.is_dir() and not item.is_file():
+                sys.exit(f"不支持的书库文件：{item}")
+            entries[item.relative_to(root).as_posix()] = None if item.is_dir() else sha256_path(item)
+    return entries
+
+
+def cmd_copy_library(args):
+    """Offline directory backup/restore. Never merge into an existing library."""
+    restore = args.cmd == "restore"
+    src = Path(args.source).expanduser().resolve(strict=True)
+    dest = Path(args.destination).expanduser().absolute()
+    if os.path.lexists(dest) or dest.resolve().is_relative_to(src):
+        sys.exit("目标必须是源目录之外的新目录，请勿覆盖现有书库或备份")
+    source = src / "library" if restore else src
+    if not source.is_dir() or source.is_symlink():
+        sys.exit("书库目录不存在或为链接")
+    if restore:
+        manifest = json.loads((src / "manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("format") != "readkit-backup-v1":
+            sys.exit("不支持的备份格式")
+        expected = manifest["entries"]
+        if library_snapshot(source) != expected:
+            sys.exit("备份校验失败")
+    else:
+        if not (source / ".readkit").is_dir() and not any(source.glob("*/00_meta.json")):
+            sys.exit("未找到 ReadKit 书库数据")
+        expected = library_snapshot(source)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        pending = Path(tmp) / "pending"
+        copied = pending if restore else pending / "library"
+        shutil.copytree(source, copied, symlinks=True)
+        if library_snapshot(copied) != expected or library_snapshot(source) != expected:
+            sys.exit("复制期间数据发生变化，请关闭书库后重试")
+        if not restore:
+            (pending / "manifest.json").write_text(json.dumps({
+                "format": "readkit-backup-v1", "entries": expected
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+        if os.path.lexists(dest):
+            sys.exit("目标已存在")
+        pending.rename(dest)
+    print(f"{args.cmd} OK: {dest}")
+
+
 def main():
     p = argparse.ArgumentParser(prog="readkit", description="多格式书籍提取 / 切章 / 检索")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    for command, help_text in [("backup", "离线备份书库"), ("restore", "校验并恢复书库到新目录")]:
+        copy = sub.add_parser(command, help=help_text)
+        copy.add_argument("source")
+        copy.add_argument("destination")
+        copy.set_defaults(func=cmd_copy_library)
+
     a = sub.add_parser("ingest", help="提取并切章")
     a.add_argument("file")
     a.add_argument("--out", default="library")
+    a.add_argument("--report-id", action="store_true", help="输出已发布书籍的 JSON 标识")
     a.add_argument("--min-chars", type=int, default=800)
     a.add_argument("--max-chars", type=int, default=60_000)
     a.set_defaults(func=cmd_ingest)
