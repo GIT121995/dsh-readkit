@@ -11,7 +11,7 @@ for (const pkg of ['react', 'react-dom']) {
   files[pkg] = await readFile(path.join(dir, pkg + '.development.js'), 'utf8')
 }
 
-const html = `<!doctype html><style>html,body,#app{height:100%;margin:0}*{box-sizing:border-box}</style>
+const html = `<!doctype html><meta charset="utf-8"><style>html,body,#app{height:100%;margin:0}*{box-sizing:border-box}</style>
 <div id="app"></div><script src="/react"></script><script src="/react-dom"></script>
 <script>
 window.__ModuleLoader__ = {load(plugin) {
@@ -47,7 +47,7 @@ try {
       const url = new URL(route.request().url())
       const action = url.pathname.split('/').pop()
       if (!action) return route.fulfill({ contentType: 'text/html', body: html })
-      if (Object.hasOwn(files, action)) return route.fulfill({ contentType: 'text/javascript', body: files[action] })
+      if (Object.hasOwn(files, action)) return route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: files[action] })
       const book = books.find(b => b.id === url.searchParams.get('id'))
       const no = Number(url.searchParams.get('no'))
       const responses = {
@@ -77,6 +77,7 @@ try {
       k.startsWith('readkit.reading.') && JSON.parse(localStorage[k]).positions[2]?.ratio > 0))
     await page.setViewportSize({ width: 560, height: 740 })
     await page.reload()
+    assert.ok((await resume.innerText()).includes(lang === 'zh' ? '继续阅读' : 'Continue reading'))
     await resume.click()
     await original.waitFor()
     const offset = await original.locator('p').nth(47).evaluate(p =>
@@ -84,11 +85,18 @@ try {
     assert.ok(Math.abs(offset) < 8, 'anchor shifted by ' + offset)
     await mark.click()
     assert.equal(await mark.getAttribute('aria-pressed'), 'true')
+    assert.equal(await mark.innerText(), lang === 'zh' ? '已读完，点击撤销' : 'Read · Undo')
     await click('reading-mode="parallel"')
     await back()
     await locate('bookview').waitFor()
     await back()
     const alpha = locate('open-book="alpha"')
+    await page.setViewportSize({ width: 380, height: 740 })
+    await resume.waitFor()
+    assert.ok(await resume.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth))
+    if (process.env.READKIT_PREVIEW_DIR) {
+      await page.screenshot({ path: path.join(process.env.READKIT_PREVIEW_DIR, 'reading-shelf-' + lang + '.png') })
+    }
     assert.match(await alpha.locator('[data-readkit-read-count]').innerText(), /1\/2/)
     const notes = await alpha.locator('[data-readkit-note-count]').innerText()
     await page.reload()
