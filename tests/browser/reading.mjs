@@ -71,10 +71,15 @@ try {
     await click('open-book="alpha"')
     await click('open-chapter="2"')
     await original.waitFor()
-    await original.locator('p').nth(47).evaluate(p => p.scrollIntoView())
+    await original.locator('p').nth(47).evaluate(p => {
+      p.scrollIntoView()
+      document.querySelector('[data-readkit-scroll]').scrollTop -= 3
+    })
     await page.waitForFunction(() => document.querySelector('[data-readkit-scroll]').scrollTop > 100)
     await page.waitForFunction(() => Object.keys(localStorage).some(k =>
-      k.startsWith('readkit.reading.') && JSON.parse(localStorage[k]).positions[2]?.ratio > 0))
+      k.startsWith('readkit.reading.') && JSON.parse(localStorage[k]).positions[2]?.block === 47))
+    await back()
+    await locate('bookview').waitFor()
     await page.setViewportSize({ width: 560, height: 740 })
     await page.reload()
     assert.ok((await resume.innerText()).includes(lang === 'zh' ? '继续阅读' : 'Continue reading'))
@@ -82,7 +87,7 @@ try {
     await original.waitFor()
     const offset = await original.locator('p').nth(47).evaluate(p =>
       p.getBoundingClientRect().top - document.querySelector('[data-readkit-scroll]').getBoundingClientRect().top)
-    assert.ok(Math.abs(offset) < 8, 'anchor shifted by ' + offset)
+    assert.ok(Math.abs(offset - 3) < 8, 'anchor shifted by ' + (offset - 3))
     await mark.click()
     assert.equal(await mark.getAttribute('aria-pressed'), 'true')
     assert.equal(await mark.innerText(), lang === 'zh' ? '已读完，点击撤销' : 'Read · Undo')

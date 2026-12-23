@@ -972,9 +972,12 @@ window.__ModuleLoader__.load({
         else high = middle
       }
       const rect = blocks[low]?.getBoundingClientRect()
-      if (rect?.height > 0 && rect.top <= top) {
+      // A paragraph aligned with scrollIntoView can start a fraction of a
+      // pixel below the viewport. Preserve gaps instead of losing the anchor.
+      if (rect?.height > 0 && rect.top - top <= 100) {
         result.block = low
-        result.fraction = (top - rect.top) / rect.height
+        result.gap = Math.max(0, rect.top - top)
+        result.fraction = Math.max(0, (top - rect.top) / rect.height)
       }
       return result
     }
@@ -984,7 +987,8 @@ window.__ModuleLoader__.load({
           && saved.fraction >= 0 && saved.fraction <= 1) {
         const rect = el.querySelector('.rk-prose')?.children[saved.block]?.getBoundingClientRect()
         if (rect?.height > 0) {
-          el.scrollTop += rect.top - el.getBoundingClientRect().top + saved.fraction * rect.height
+          const gap = Number.isFinite(saved.gap) ? Math.max(0, Math.min(100, saved.gap)) : 0
+          el.scrollTop += rect.top - el.getBoundingClientRect().top + saved.fraction * rect.height - gap
           return
         }
       }
@@ -3801,6 +3805,7 @@ window.__ModuleLoader__.load({
       }, [no])
 
       useEffect(() => {
+        if (history.state.level === studyLevel && history.state.ratio === Number(studyRatio)) return
         history.state.level = studyLevel
         history.state.ratio = Number(studyRatio)
         history.flush()
@@ -4367,6 +4372,10 @@ window.__ModuleLoader__.load({
       ]
       useLayoutEffect(() => {
         const rail = modeRailRef.current
+        if (safeMode === 'original') {
+          if (rail) rail.scrollLeft = 0
+          return
+        }
         const selected = rail?.querySelector('[aria-pressed="true"]')
         if (!selected) return
         const bounds = rail.getBoundingClientRect()
