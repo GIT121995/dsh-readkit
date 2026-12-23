@@ -17,6 +17,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { readingKeys, shelfReading, saveReading, removeReading } from './reading.js'
 import { createLearningHandler } from './learning.js'
 import { createStudioHandler } from './studio.js'
 
@@ -229,7 +230,7 @@ async function readDone(dir) {
  * @param {string} library
  * @returns {Promise<Array<Record<string, unknown>>>}
  */
-async function listBooks(library) {
+async function listBooks(library, records) {
   let entries
   try {
     entries = await readdir(library, { withFileTypes: true })
@@ -243,12 +244,10 @@ async function listBooks(library) {
       const dir = path.join(library, entry.name)
       const meta = JSON.parse(await readFile(path.join(dir, '00_meta.json'), 'utf8'))
       const done = await readDone(dir)
-      // Scope browser state to this library and edition without exposing source paths.
-      const readingKey = createHash('sha256').update(JSON.stringify([
-        path.resolve(dir), meta.source, meta.chars, meta.toc,
-      ])).digest('hex')
+      const { readingKey, edition } = readingKeys(dir, meta)
       books.push({
         readingKey,
+        reading: records?.[edition] ?? null,
         id: entry.name,
         title: meta.book ?? entry.name,
         chars: meta.chars ?? 0,
@@ -965,7 +964,7 @@ async function handleRemove(req, res, config) {
       throw error
     }
     clearBookTextCache()
-    await rm(dir, { recursive: true, force: true })
+    await removeReading(config.library, dir, () => rm(dir, { recursive: true, force: true }))
     await removeBookmarkEntries(config.library, id)
     await removeBookLearningCache(config.library, id)
     sendNodeJson(res, 200, { ok: true, id })
@@ -1407,7 +1406,11 @@ export function apply(ctx, config = {}) {
         if (tail === '' || tail === 'books') {
           const relative = path.relative(PACKAGE_ROOT, resolved.library)
           const inPackage = !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..'
-          return json({ books: await listBooks(resolved.library), library: resolved.library, inPackage })
+          const records = await shelfReading(resolved.library)
+          return json({
+            books: await listBooks(resolved.library, records), library: resolved.library,
+            inPackage, readingUnavailable: records === null,
+          })
         }
         if (tail === 'book') {
           return json(await readBook(resolved.library, params.get('id') ?? ''))
@@ -1454,6 +1457,29 @@ export function apply(ctx, config = {}) {
     path: '/readkit/api/import',
     handler: (request, response) => handleImport(request, response, resolved),
   }), 'readkit: library import')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/readkit/api/reading',
+    handler: async (req, res) => {
+      if (req.method !== 'POST') return sendNodeJson(res, 405, { ok: false }, { allow: 'POST' })
+      const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase()
+      if (type !== 'application/json') return sendNodeJson(res, 415, { ok: false })
+      let body, dir
+      try {
+        body = JSON.parse((await readBody(req, 1024 * 1024, 'Reading data too large')).toString('utf8'))
+        dir = bookDir(resolved.library, body.id)
+      } catch (error) {
+        return sendNodeJson(res, error.code === 'TOO_LARGE' ? 413 : 400, { ok: false })
+      }
+      try {
+        const updated = await saveReading(resolved.library, dir, body)
+        sendNodeJson(res, 200, { ok: true, updated })
+      } catch (error) {
+        sendNodeJson(res, error.status ?? (error.code === 'ENOENT' ? 404 : 500), { ok: false })
+      }
+    },
+  }), 'readkit: local reading progress')
 
   // 书签的 GET / POST / DELETE 需要按方法分发并读取请求体，用精确 handler 路由。
   ctx.effect(() => ctx.webServer.register({

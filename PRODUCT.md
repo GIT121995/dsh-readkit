@@ -6,6 +6,10 @@
 
 web
 
+## Plugin boundary
+
+ReadKit runs inside DSH and follows its lifecycle. DSH supplies the sidebar, fullscreen, locale, model selection, credentials, speech and local request handling. A user installs one plugin. Reading, search and progress work offline. Keep long-lived records in the local library and include them in library backups. Do not require a separate server, background daemon, database service, cloud account or sync service.
+
 ## Users
 
 DeepSeek Harness Web users who read local books from the right-hand sidebar, often Chinese readers of English books. They read in a narrow docked panel or an expanded/full-screen panel, switch between original, Chinese translation, bilingual and study modes, look up words, and occasionally ask the model to translate a chapter, make an illustrated edition, or explain a passage. The build brief was for all of these to happen in one panel without opening or switching to a separate chat session.

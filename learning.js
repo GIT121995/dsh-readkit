@@ -7,7 +7,8 @@
  * 服务缺失时插件照常加载，相关接口返回 503。
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { withFileLock, writeFileAtomic, writeJsonAtomic } from './storage.js'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 
 const DEFAULT_LEVEL = 'B1'
@@ -488,36 +489,7 @@ function mixedPromptEn(level, ratio, wordCount) {
 
 // ---------------------------------------------------------------- 存储
 
-const fileLocks = new Map()
 const ttsJobs = new Map()
-let tempSeq = 0
-
-function withFileLock(file, fn) {
-  const previous = fileLocks.get(file) ?? Promise.resolve()
-  const run = previous.then(() => fn())
-  const tail = run.then(() => undefined, () => undefined)
-  fileLocks.set(file, tail)
-  tail.then(() => {
-    if (fileLocks.get(file) === tail) fileLocks.delete(file)
-  })
-  return run
-}
-
-async function writeFileAtomic(file, data) {
-  await mkdir(path.dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.${tempSeq++}.tmp`
-  await writeFile(tmp, data)
-  try {
-    await rename(tmp, file)
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(() => {})
-    throw error
-  }
-}
-
-async function writeJsonAtomic(file, value) {
-  await writeFileAtomic(file, JSON.stringify(value, null, 2))
-}
 
 function readkitDir(library) {
   return path.join(library, '.readkit')

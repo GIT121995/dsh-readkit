@@ -48,7 +48,18 @@ async function fixture(t) {
     await mkdir(path.join(book, 'notes'))
     await writeFile(path.join(book, 'notes/01.md'), 'my notes')
   }
-  return { root, library, book, upload, books, agent, seed }
+  async function post(action, data) {
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(data))]), {
+      method: 'POST', url: '/readkit/api/' + action, headers: { 'content-type': 'application/json' },
+    })
+    let status, body
+    await routes['/readkit/api/' + action.split('?')[0]].handler(req, {
+      writeHead(n) { status = n },
+      end(data) { body = JSON.parse(String(data)) },
+    })
+    return { status, ...body }
+  }
+  return { root, library, book, upload, books, agent, seed, post }
 }
 
 test('failed same-name upload preserves all existing book files', async t => {
@@ -106,4 +117,66 @@ test('reading keys are stable across note edits and isolated by library and edit
   await a.upload(text)
   const versions = await a.books()
   assert.equal(new Set(versions.map(book => book.readingKey)).size, 2)
+})
+
+function progress(book, updated = 100) {
+  return {
+    id: book.id, readingKey: book.readingKey, base: book.reading?.updated ?? 0,
+    state: { updated, last: 1, completed: [1], mode: 'parallel', level: 'B2', ratio: 15,
+      positions: { 1: { mode: 'original', ratio: 0.42, block: 3, gap: 1, fraction: 0 } } },
+  }
+}
+
+test('reading progress follows a copied library, never its former path', async t => {
+  const a = await fixture(t)
+  const b = await fixture(t)
+  await a.seed()
+  const [before] = await a.books()
+  const data = progress(before)
+  assert.equal((await a.post('reading', data)).status, 200)
+  const { cp } = await import('node:fs/promises')
+  await cp(a.library, b.library, { recursive: true })
+  const [restored] = await b.books()
+  assert.notEqual(before.readingKey, restored.readingKey)
+  assert.deepEqual(restored.reading, { ...data.state, title: restored.reading.title })
+  assert.equal((await b.post('reading', data)).status, 409)
+  assert.equal((await b.post('reading', progress(restored, 200))).status, 200)
+  assert.equal((await a.books())[0].reading.updated, 100)
+})
+
+test('simultaneous writes preserve both books and reject a stale window', async t => {
+  const { seed, books, upload, post } = await fixture(t)
+  await seed()
+  await upload(text, 'Beta.txt')
+  const [a, b] = await books()
+  const responses = await Promise.all([a, b, a].map(item => post('reading', progress(item))))
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 200, 409])
+  assert.deepEqual((await books()).map(b => b.reading.last), [1, 1])
+})
+
+test('corrupt reading file is preserved, and original books remain readable', async t => {
+  const { seed, library, books, post } = await fixture(t)
+  await seed()
+  const file = path.join(library, '.readkit/reading.json')
+  await writeFile(file, '{"incomplete":')
+  const [book] = await books()
+  assert.equal(book.id, 'Alpha')
+  assert.equal((await post('reading', progress(book))).status, 500)
+  assert.equal(await readFile(file, 'utf8'), '{"incomplete":')
+})
+
+test('invalid progress is rejected and removing a book clears only its state', async t => {
+  const { seed, books, post, library, upload } = await fixture(t)
+  await seed()
+  await upload(text, 'Beta.txt')
+  const [a, b] = await books()
+  const invalid = progress(a)
+  invalid.state.completed = [99]
+  assert.equal((await post('reading', invalid)).status, 400)
+  for (const item of [a, b]) assert.equal((await post('reading', progress(item))).status, 200)
+  assert.equal((await post('remove?id=Alpha', {})).status, 200)
+  const store = JSON.parse(await readFile(path.join(library, '.readkit/reading.json'), 'utf8'))
+  assert.equal(Object.keys(store.books).length, 1)
+  assert.equal((await books())[0].reading.updated, 100)
+  assert.equal((await post('reading', progress(a))).status, 404)
 })
