@@ -386,6 +386,13 @@ window.__ModuleLoader__.load({
         'shelf.backTitle': '返回书架',
         'book.loadFailed': '读取书籍目录失败，请稍后重试。',
         'book.chapters': '章',
+        'reading.resume': '继续阅读',
+        'reading.position': '第 {no} 章 · 本章 {percent}%',
+        'reading.count': '读完 {read}/{total} 章',
+        'reading.notes': '笔记 {notes} 章',
+        'reading.mark': '标记为读完',
+        'reading.undo': '已读完，点击撤销',
+        'reading.hasNotes': '有学习笔记',
         'book.remove': '移除',
         'book.removing': '移除中…',
         'book.removeTitle': '从书库移除这本书（不删除原文件）',
@@ -636,6 +643,13 @@ window.__ModuleLoader__.load({
         'shelf.backTitle': 'Back to the bookshelf',
         'book.loadFailed': 'Could not load the book’s contents. Try again.',
         'book.chapters': 'chapters',
+        'reading.resume': 'Continue reading',
+        'reading.position': 'Chapter {no} · {percent}% through',
+        'reading.count': 'Read {read}/{total}',
+        'reading.notes': 'With notes {notes}',
+        'reading.mark': 'Mark as read',
+        'reading.undo': 'Read · Undo',
+        'reading.hasNotes': 'Study notes',
         'book.remove': 'Remove',
         'book.removing': 'Removing…',
         'book.removeTitle': 'Remove this book from the library (the original file is kept)',
@@ -897,6 +911,86 @@ window.__ModuleLoader__.load({
         if (typeof window !== 'undefined' && window.localStorage) window.localStorage.setItem(key, String(value))
       } catch { /* 隐私模式或存储被禁用时只影响记忆，不影响阅读 */ }
     }
+    // Keep reading state separate from inferred note completion. No book text,
+    // generated content or model responses belong in browser storage.
+    function readingHistory(book) {
+      const key = 'readkit.reading.v1.' + (book.readingKey || encodeURIComponent(book.id))
+      let saved
+      try { saved = JSON.parse(readStorage(key)) } catch { /* first visit */ }
+      const valid = n => Number.isInteger(n) && n >= 1 && n <= book.chapters
+      const completed = new Set(Array.isArray(saved?.completed) ? saved.completed.filter(valid) : [])
+      const positions = Object.create(null)
+      for (const [n, pos] of Object.entries(saved?.positions || {})) {
+        if (valid(Number(n)) && Number.isFinite(pos?.ratio) && pos.ratio >= 0 && pos.ratio <= 1) {
+          positions[n] = pos
+        }
+      }
+      const state = {
+        completed, positions,
+        last: valid(saved?.last) ? saved.last : null,
+        updated: Number.isFinite(saved?.updated) ? saved.updated : 0,
+        title: typeof saved?.title === 'string' ? saved.title : '',
+        mode: READING_MODES.includes(saved?.mode) ? saved.mode : 'original',
+        level: STUDY_LEVELS.includes(saved?.level) ? saved.level : 'B1',
+        ratio: Number.isInteger(saved?.ratio) && saved.ratio >= 5 && saved.ratio <= 30 ? saved.ratio : 12,
+      }
+      let timer
+      function flush() {
+        clearTimeout(timer)
+        writeStorage(key, JSON.stringify({ ...state, completed: [...completed] }))
+      }
+      function record(no, title, position) {
+        if (!valid(no)) return
+        state.last = no
+        state.title = title
+        state.updated = Date.now()
+        if (position) positions[no] = position
+        clearTimeout(timer)
+        timer = setTimeout(flush, 250)
+      }
+      function forget() {
+        clearTimeout(timer)
+        try { window.localStorage.removeItem(key) } catch { /* storage disabled */ }
+      }
+      return { state, record, flush, forget, sessions: new Map() }
+    }
+
+    // Find the first visible paragraph in logarithmic time, including bilingual pairs.
+    function readingPosition(el, mode) {
+      const max = el.scrollHeight - el.clientHeight
+      const ratio = max > 4 ? Math.max(0, Math.min(1, el.scrollTop / max)) : 0
+      const result = { ratio, mode }
+      if (ratio === 0 || ratio === 1) return result
+      const blocks = el.querySelector('.rk-prose')?.children
+      if (!blocks?.length) return result
+      const top = el.getBoundingClientRect().top
+      let low = 0
+      let high = blocks.length
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2)
+        if (blocks[middle].getBoundingClientRect().bottom <= top) low = middle + 1
+        else high = middle
+      }
+      const rect = blocks[low]?.getBoundingClientRect()
+      if (rect?.height > 0 && rect.top <= top) {
+        result.block = low
+        result.fraction = (top - rect.top) / rect.height
+      }
+      return result
+    }
+
+    function restoreReadingPosition(el, saved, mode) {
+      if (saved?.mode === mode && Number.isInteger(saved.block) && saved.block >= 0
+          && saved.fraction >= 0 && saved.fraction <= 1) {
+        const rect = el.querySelector('.rk-prose')?.children[saved.block]?.getBoundingClientRect()
+        if (rect?.height > 0) {
+          el.scrollTop += rect.top - el.getBoundingClientRect().top + saved.fraction * rect.height
+          return
+        }
+      }
+      el.scrollTop = (saved?.ratio || 0) * Math.max(0, el.scrollHeight - el.clientHeight)
+    }
+
     const storedTheme = () => {
       const value = readStorage('readkit.theme')
       return THEME_VALUES.includes(value) ? value : ''
@@ -1167,6 +1261,13 @@ window.__ModuleLoader__.load({
 .rk-search-icon{position:absolute;left:8px;top:50%;transform:translateY(-50%);display:flex;color:var(--dsw-alias-label-tertiary,#8a8a8a);pointer-events:none}
 .rk-search-input{padding-left:28px}
 
+.rk-resume{display:flex;flex-direction:column;align-items:stretch;width:100%;gap:6px;text-align:left;padding:14px 16px;margin:0 0 16px;border-radius:10px;border:1px solid color-mix(in srgb,var(--rk-accent) 25%,transparent);background:color-mix(in srgb,var(--rk-accent) 6%,transparent);color:inherit}
+.rk-resume:hover{background:color-mix(in srgb,var(--rk-accent) 10%,transparent)}
+.rk-resume .rk-book-title{font-size:18px;color:inherit;flex:auto}
+.rk-resume-label{display:flex;justify-content:space-between;font-size:12px;font-weight:600;color:var(--rk-accent)}
+.rk-resume-sub{font-size:12px;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rk-resume .rk-book-progress{height:3px;margin-top:4px}
+.rk-book-stats{display:flex;gap:4px 12px;flex-wrap:wrap}
 .rk-book-list{margin-top:2px;border-top:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06))}
 .rk-book-row{display:flex;align-items:flex-start;gap:4px;padding:10px 0;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06))}
 .rk-book-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;align-items:stretch;text-align:left;padding:2px 5px;border-radius:7px}
@@ -2223,7 +2324,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 书架：所有书 + 进度 + 添加书籍。 */
-    function ShelfView({ t, appearanceMenu, onOpenBook, onOpenWordbook, onOpenReview }) {
+    function ShelfView({ t, appearanceMenu, histories, onOpenBook, onOpenWordbook, onOpenReview }) {
       const [books, setBooks] = useState(null)
       const [inPackage, setInPackage] = useState(false)
       const [failed, setFailed] = useState('')
@@ -2239,7 +2340,16 @@ window.__ModuleLoader__.load({
         let live = true
         fetch('/readkit/api/books')
           .then(response => response.json())
-          .then(data => { if (live) { setBooks(data.books ?? []); setInPackage(Boolean(data.inPackage)); setFailed('') } })
+          .then(data => {
+            if (!live) return
+            setBooks((data.books ?? []).map(book => {
+              const key = book.readingKey || book.id
+              if (!histories.has(key)) histories.set(key, readingHistory(book))
+              return { ...book, history: histories.get(key) }
+            }))
+            setInPackage(Boolean(data.inPackage))
+            setFailed('')
+          })
           .catch(error => { if (live) setFailed(String(error)) })
         return () => { live = false }
       }, [reloads])
@@ -2304,6 +2414,8 @@ window.__ModuleLoader__.load({
             const message = typeof data?.error === 'string' ? data.error.trim() : ''
             throw new Error(message || t('book.removeFailed'))
           }
+          book.history.forget()
+          histories.delete(book.readingKey || id)
           setBooks(previous => Array.isArray(previous)
             ? previous.filter(item => item && item.id !== id)
             : previous)
@@ -2315,6 +2427,12 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const recent = books?.reduce((best, book) => {
+        const state = book.history.state
+        return state.last && (!best || state.updated > best.history.state.updated) ? book : best
+      }, null)
+      const resume = recent?.history.state
+      const progress = Math.round((resume?.positions[resume.last]?.ratio || 0) * 100)
       const status = importing
         ? fill(t('import.progress'), { name: importing })
         : added
@@ -2382,6 +2500,17 @@ window.__ModuleLoader__.load({
           : null,
         h('div', { className: 'rk-scroll' },
           h('div', { className: 'rk-ui-page' },
+            recent && !failed ? h('button', {
+              type: 'button', className: 'rk-resume', 'data-readkit-resume': recent.id,
+              onClick: () => onOpenBook(recent, resume.last),
+            },
+              h('span', { className: 'rk-resume-label' }, t('reading.resume'), h(Icon, { name: 'chevronRight' })),
+              h('span', { className: 'rk-book-title' }, recent.title),
+              h('span', { className: 'rk-resume-sub' }, resume.title),
+              h('span', { className: 'rk-book-meta' }, fill(t('reading.position'), { no: resume.last, percent: progress })),
+              h('span', { className: 'rk-book-progress' },
+                h('span', { className: 'rk-progress-fill', style: { width: progress + '%' } })),
+            ) : null,
             failed
               ? h('div', { className: 'rk-error' }, `${t('error')}: ${failed}`)
               : books === null
@@ -2389,19 +2518,22 @@ window.__ModuleLoader__.load({
                 : books.length === 0
                   ? h('div', { className: 'rk-empty' }, t('shelf.empty'))
                   : h('div', { className: 'rk-book-list' }, books.map(book => {
-                      const percent = book.chapters ? Math.round((book.done / book.chapters) * 100) : 0
+                      const read = book.history.state.completed.size
+                      const percent = book.chapters ? Math.round((read / book.chapters) * 100) : 0
                       return h('div', { key: book.id, className: 'rk-book-row' },
                         h('button', {
                           type: 'button',
                           className: 'rk-book-main',
                           'data-readkit-open-book': book.id,
-                          onClick: () => onOpenBook(book.id),
+                          onClick: () => onOpenBook(book),
                           title: String(book.title ?? book.id),
                         },
                           h('span', { className: 'rk-book-line' },
                             h('span', { className: 'rk-book-title' }, String(book.title ?? book.id)),
-                            h('span', { className: 'rk-book-meta' },
-                              `${book.done}/${book.chapters} ${t('book.chapters')}`),
+                          ),
+                          h('span', { className: 'rk-book-stats rk-book-meta' },
+                            h('span', { 'data-readkit-read-count': '' }, fill(t('reading.count'), { read, total: book.chapters })),
+                            h('span', { 'data-readkit-note-count': '' }, fill(t('reading.notes'), { notes: book.done })),
                           ),
                           h('span', { className: 'rk-book-progress' },
                             h('span', {
@@ -2426,8 +2558,9 @@ window.__ModuleLoader__.load({
     }
 
     /** 一本书：目录、全书搜索、书签与章节列表；点章节进入阅读器。 */
-    function BookView({ t, appearanceMenu, bookId, lastNo, onBack, onOpenChapter }) {
+    function BookView({ t, appearanceMenu, bookId, history, onForget, lastNo, onBack, onOpenChapter }) {
       const [book, setBook] = useState(null)
+      useLayoutEffect(() => { history.lastChapter = null }, [history])
       const [bookError, setBookError] = useState('')
       const [bookmarks, setBookmarks] = useState([])
       const [reloads, setReloads] = useState(0)
@@ -2592,6 +2725,7 @@ window.__ModuleLoader__.load({
             const message = typeof data?.error === 'string' ? data.error.trim() : ''
             throw new Error(message || t('book.removeFailed'))
           }
+          onForget()
           onBack()
         } catch (error) {
           setRemoveError(String(error?.message ?? error) || t('book.removeFailed'))
@@ -2601,7 +2735,7 @@ window.__ModuleLoader__.load({
       }
 
       const toc = Array.isArray(book?.toc) ? book.toc : []
-      const doneCount = toc.filter(item => item && item.done).length
+      const doneCount = toc.filter(item => history.state.completed.has(item.no)).length
       const trimmed = query.trim()
       const bookmarkNos = new Set(bookmarks.map(item => Number(item.no)))
 
@@ -2662,7 +2796,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'rk-bar-title', title: String(book?.title ?? bookId) },
               String(book?.title ?? bookId)),
             toc.length > 0
-              ? h('span', { className: 'rk-bar-meta' }, `${doneCount}/${book?.chapters ?? toc.length} ${t('book.chapters')}`)
+              ? h('span', { className: 'rk-bar-meta' }, fill(t('reading.count'), { read: doneCount, total: toc.length }))
               : null,
           ),
           appearanceMenu || null,
@@ -2767,8 +2901,8 @@ window.__ModuleLoader__.load({
                       onClick: () => onOpenChapter(item.no, null),
                       className: `rk-row rk-chapter-row${Number(item.no) === Number(lastNo) ? ' rk-row-current' : ''}`,
                     },
-                      h('span', { className: `rk-chapter-mark${item.done ? ' rk-chapter-mark-read' : ''}` },
-                        h(Icon, { name: item.done ? 'check' : 'square', size: 13 })),
+                      h('span', { className: `rk-chapter-mark${history.state.completed.has(item.no) ? ' rk-chapter-mark-read' : ''}` },
+                        h(Icon, { name: history.state.completed.has(item.no) ? 'check' : 'square', size: 13 })),
                       h('span', { className: 'rk-row-no' }, String(item.no)),
                       h('span', { className: 'rk-row-main' },
                         h('span', { className: 'rk-row-title' }, String(item.title ?? '')),
@@ -2778,6 +2912,7 @@ window.__ModuleLoader__.load({
                                 fill(t('chapter.pages'), { pages: item.pages }))
                             : null,
                           h('span', null, String(item.chars ?? '')),
+                          item.done ? h('span', null, t('reading.hasNotes')) : null,
                         ),
                       ),
                       h('span', { className: 'rk-row-flags' },
@@ -2845,14 +2980,24 @@ window.__ModuleLoader__.load({
 
     /** 阅读器：顶部章节栏 + 模式 rail + 纸感阅读面；查词、学习、问问 AI、插图本与任务进度都在这里。 */
     function ReaderView({
-      t, appearanceMenu, bookId, no, jump, session,
+      t, appearanceMenu, bookId, no, jump, session, history,
       onBack, onSwitchChapter, onOpenIllustration,
       immersive, canImmersive, onToggleImmersive, onExitImmersive,
       jobs, onStartTranslate, onStartIllustrate, onCancelJob, onDismissJob, onRetryJob,
       chapterRefresh,
     }) {
       const id = bookId
-      const [result, setResult] = useState(null)
+      const [, refreshCompletion] = useState(0)
+      const completed = history.state.completed.has(no)
+      function toggleCompleted() {
+        if (completed) history.state.completed.delete(no)
+        else history.state.completed.add(no)
+        history.flush()
+        refreshCompletion(value => value + 1)
+      }
+      // Keep just the visible chapter in memory while its illustration is open.
+      // The normal fetch still revalidates it on return.
+      const [result, setResult] = useState(() => history.lastChapter?.no === no ? history.lastChapter : null)
       const [reloads, setReloads] = useState(0)
       const [book, setBook] = useState(null)
       const [bookmarks, setBookmarks] = useState([])
@@ -2860,16 +3005,9 @@ window.__ModuleLoader__.load({
       const [bookmarkError, setBookmarkError] = useState('')
       const [editions, setEditions] = useState([])
       const [editionsLoaded, setEditionsLoaded] = useState(false)
-      const [readingMode, setReadingMode] = useState(() => (
-        session && READING_MODES.includes(session.readingMode) ? session.readingMode : 'original'))
-      const [studyLevel, setStudyLevel] = useState(() => (
-        session && STUDY_LEVELS.includes(session.studyLevel) ? session.studyLevel : 'B1'))
-      const [studyRatio, setStudyRatio] = useState(() => {
-        if (session && session.studyRatio !== undefined && session.studyRatio !== null && session.studyRatio !== '') {
-          return String(session.studyRatio)
-        }
-        return '12'
-      })
+      const [readingMode, setReadingMode] = useState(history.state.mode)
+      const [studyLevel, setStudyLevel] = useState(history.state.level)
+      const [studyRatio, setStudyRatio] = useState(String(history.state.ratio))
       const [studyResults, setStudyResults] = useState(() => (
         session && session.studyResults && typeof session.studyResults === 'object' ? session.studyResults : {}))
       const [studyConfig, setStudyConfig] = useState(null)
@@ -2888,7 +3026,7 @@ window.__ModuleLoader__.load({
 
       const aliveRef = useRef(true)
       const scrollerRef = useRef(null)
-      const sessionRef = useRef(session || {})
+      const modeRailRef = useRef(null)
       const noRef = useRef(no)
       const lastNoRef = useRef(no)
       const lookupToken = useRef(0)
@@ -2903,7 +3041,6 @@ window.__ModuleLoader__.load({
       const askInputRef = useRef(null)
       const askListRef = useRef(null)
       const askButtonRef = useRef(null)
-      sessionRef.current = session || {}
       noRef.current = no
 
       // ---------------------------------------------------------- 派生数据
@@ -2921,6 +3058,9 @@ window.__ModuleLoader__.load({
       const language = typeof data?.language === 'string' ? data.language : ''
       const isZh = language === 'zh'
       const chapterReady = Boolean(data && !data.error)
+      useLayoutEffect(() => {
+        if (chapterReady) history.lastChapter = data
+      }, [chapterReady, history, data])
       const sourceBlocks = Array.isArray(data?.blocks) ? data.blocks : (text ? [text] : [])
       const translatedTitle = typeof translation?.title === 'string' ? translation.title.trim() : ''
       const canMixedZhEn = chapterReady && (isZh || hasTranslation)
@@ -3019,14 +3159,24 @@ window.__ModuleLoader__.load({
       function handleScroll(event) {
         const el = event.currentTarget
         if (!el) return
-        const max = el.scrollHeight - el.clientHeight
-        sessionRef.current.scrollRatio = max > 4
-          ? Math.max(0, Math.min(1, el.scrollTop / max))
-          : 0
+        if (!chapterReady || appliedChapterRef.current !== chapterKey || el.clientHeight === 0) return
+        history.record(no, title, readingPosition(el, effectiveMode))
       }
+
+      useLayoutEffect(() => {
+        if (!chapterReady) return
+        history.record(no, title)
+        window.addEventListener('pagehide', history.flush)
+        return () => {
+          window.removeEventListener('pagehide', history.flush)
+          history.flush()
+        }
+      }, [history, chapterReady, no, title])
 
       function selectReadingMode(next) {
         if (!READING_MODES.includes(next) || !available[next]) return
+        history.state.mode = next
+        history.flush()
         if (next === safeMode) return
         capturePosition()
         setReadingMode(next)
@@ -3618,7 +3768,7 @@ window.__ModuleLoader__.load({
         return () => { live = false }
       }, [id, reloads, chapterRefresh])
 
-      // 切换章节：关闭弹层、清理学习/查词状态，并把当前阅读设置写进新章节的会话。首次挂载从会话恢复。
+      // 切换章节：关闭弹层、清理学习/查词状态，并恢复本书首选模式与章节学习结果。
       useEffect(() => {
         if (lastNoRef.current === no) return
         lastNoRef.current = no
@@ -3644,30 +3794,20 @@ window.__ModuleLoader__.load({
         setStudyError('')
         setBookmarkBusy(false)
         setBookmarkError('')
-        const stored = sessionRef.current
-        stored.readingMode = readingMode
-        stored.studyLevel = studyLevel
-        stored.studyRatio = studyRatio
-        stored.studyResults = {}
-        setStudyResults({})
+        setReadingMode(history.state.mode)
+        setStudyResults(session.studyResults || {})
         pendingScroll.current = null
         appliedChapterRef.current = null
       }, [no])
 
       useEffect(() => {
-        sessionRef.current.readingMode = readingMode
-      }, [readingMode])
+        history.state.level = studyLevel
+        history.state.ratio = Number(studyRatio)
+        history.flush()
+      }, [history, studyLevel, studyRatio])
 
       useEffect(() => {
-        sessionRef.current.studyLevel = studyLevel
-      }, [studyLevel])
-
-      useEffect(() => {
-        sessionRef.current.studyRatio = studyRatio
-      }, [studyRatio])
-
-      useEffect(() => {
-        sessionRef.current.studyResults = studyResults
+        session.studyResults = studyResults
       }, [studyResults])
 
       // 搜索/书签跳转仍按原文定位：有跳转时进入原文模式。
@@ -3714,19 +3854,13 @@ window.__ModuleLoader__.load({
           }
           return
         }
-        if (activeJump && activeJump.offset > 0 && text.length > 0) {
+        if (activeJump && activeJump.offset >= 0 && text.length > 0) {
           const max = Math.max(0, el.scrollHeight - el.clientHeight)
           const ratio = Math.max(0, Math.min(1, activeJump.offset / text.length))
           el.scrollTop = ratio * max
           return
         }
-        const saved = Number(sessionRef.current.scrollRatio)
-        if (Number.isFinite(saved) && saved > 0) {
-          const max = Math.max(0, el.scrollHeight - el.clientHeight)
-          el.scrollTop = saved * max
-        } else {
-          el.scrollTop = 0
-        }
+        restoreReadingPosition(el, history.state.positions[no], effectiveMode)
       }, [data, id, no, activeJump, text])
 
       // 切换阅读模式/方向/生成结果时保持阅读位置（保持同一滚动偏移，超出新内容时贴底）。
@@ -3841,7 +3975,7 @@ window.__ModuleLoader__.load({
             return start < end ? { start, end } : null
           })()
         : null
-      const paragraphs = splitParagraphs(text)
+      const paragraphs = React.useMemo(() => splitParagraphs(text), [text])
 
       const opener = data && !data.error
         ? h('header', { className: 'rk-opener' },
@@ -3890,7 +4024,7 @@ window.__ModuleLoader__.load({
         ? h('div', { className: 'rk-paper-note rk-paper-note-warn', role: 'alert' }, bookmarkError)
         : null
 
-      const originalNode = h('div', {
+      const originalNode = () => h('div', {
         'data-readkit-original-text': '',
         className: 'rk-prose',
         onDoubleClick: event => handleTextSelection(event, 'dblclick'),
@@ -3911,7 +4045,7 @@ window.__ModuleLoader__.load({
         return h('p', { key: index }, children)
       }))
 
-      const parallelNode = h('div', { 'data-readkit-parallel': '', className: 'rk-prose rk-parallel' },
+      const parallelNode = () => h('div', { 'data-readkit-parallel': '', className: 'rk-prose rk-parallel' },
         Array.from({ length: Math.max(sourceBlocks.length, translationBlocks ? translationBlocks.length : 0) }, (_, index) => h('div', {
           key: index,
           'data-readkit-pair': '',
@@ -3921,7 +4055,7 @@ window.__ModuleLoader__.load({
           h('div', { 'data-readkit-zh': '', className: 'rk-pair-col rk-pair-zh' }, String(translationBlocks?.[index] ?? '')),
         )))
 
-      const zhNode = h('div', { 'data-readkit-zh-only': '', className: 'rk-prose rk-zh-only' },
+      const zhNode = () => h('div', { 'data-readkit-zh-only': '', className: 'rk-prose rk-zh-only' },
         translatedTitle
           ? h('h2', { 'data-readkit-zh-title': '', className: 'rk-zh-title' }, translatedTitle)
           : null,
@@ -4115,18 +4249,22 @@ window.__ModuleLoader__.load({
             onClick: refresh,
           }, t('common.retry')))
       } else if (effectiveMode === 'parallel' && canParallel) {
-        contentNode = parallelNode
+        contentNode = parallelNode()
       } else if (effectiveMode === 'zh' && hasTranslation) {
-        contentNode = zhNode
+        contentNode = zhNode()
       } else if (isStudy) {
         contentNode = studyNode
       } else {
-        contentNode = originalNode
+        contentNode = originalNode()
       }
 
       const endNav = data && !data.error
         ? h('div', { 'data-readkit-end-nav': '', className: 'rk-endnav' },
             h('div', { className: 'rk-end-label' }, t('reader.end')),
+            h('button', {
+              type: 'button', className: 'rk-btn rk-btn-outline', 'data-readkit-mark-read': '',
+              'aria-pressed': completed, onClick: toggleCompleted,
+            }, completed ? t('reading.undo') : t('reading.mark')),
             h('div', { className: 'rk-end-buttons' },
               h('button', {
                 type: 'button',
@@ -4227,7 +4365,18 @@ window.__ModuleLoader__.load({
         ['mixed-en-zh', 'mode.mixedEnZh'],
         ['annotate', 'mode.annotate'],
       ]
+      useLayoutEffect(() => {
+        const rail = modeRailRef.current
+        const selected = rail?.querySelector('[aria-pressed="true"]')
+        if (!selected) return
+        const bounds = rail.getBoundingClientRect()
+        const item = selected.getBoundingClientRect()
+        if (item.left < bounds.left) rail.scrollLeft += item.left - bounds.left - 6
+        else if (item.right > bounds.right) rail.scrollLeft += item.right - bounds.right + 6
+      }, [safeMode, immersive])
+
       const modeRail = h('div', {
+        ref: modeRailRef,
         className: 'rk-rail',
         'data-readkit-modes': '',
         role: 'group',
@@ -4478,8 +4627,7 @@ window.__ModuleLoader__.load({
       const framesRef = useRef(frames)
       const jobsRef = useRef(jobs)
       const viewRef = useRef(current)
-      const sessionsRef = useRef(new Map())
-      const lastNoByBook = useRef({})
+      const histories = useRef(new Map())
       const timersRef = useRef({ translate: null, illustrate: null })
       const jobTokensRef = useRef({ translate: 0, illustrate: 0 })
       const aliveRef = useRef(true)
@@ -4499,18 +4647,19 @@ window.__ModuleLoader__.load({
         setFrames(previous => (previous.length > 1 ? previous.slice(0, -1) : previous))
       }
 
-      function openBook(bookId) {
-        pushFrame({ view: 'book', bookId })
+      function openBook(book, no) {
+        const frame = { view: 'book', bookId: book.id, history: book.history, historyKey: book.readingKey || book.id }
+        setFrames(previous => no
+          ? [...previous, frame, { ...frame, view: 'reader', no, jump: null }]
+          : [...previous, frame])
       }
 
       function openChapter(bookId, no, jump) {
-        lastNoByBook.current[bookId] = no
-        pushFrame({ view: 'reader', bookId, no, jump: jump || null })
+        pushFrame({ ...current, view: 'reader', bookId, no, jump: jump || null })
       }
 
       function switchChapter(no) {
         if (!current || current.view !== 'reader') return
-        lastNoByBook.current[current.bookId] = no
         setFrames(previous => {
           const next = previous.slice()
           const top = next[next.length - 1]
@@ -4530,14 +4679,10 @@ window.__ModuleLoader__.load({
         })
       }
 
-      function readerSession(bookId, no) {
-        const key = `${bookId}:${no}`
-        let value = sessionsRef.current.get(key)
-        if (!value) {
-          value = {}
-          sessionsRef.current.set(key, value)
-        }
-        return value
+      function readerSession() {
+        const sessions = current.history.sessions
+        if (!sessions.has(current.no)) sessions.set(current.no, {})
+        return sessions.get(current.no)
       }
 
       // ---------------------------------------------------------- 沉浸阅读
@@ -4913,7 +5058,12 @@ window.__ModuleLoader__.load({
           t,
           appearanceMenu,
           bookId: current.bookId,
-          lastNo: lastNoByBook.current[current.bookId] ?? null,
+          lastNo: current.history.state.last,
+          history: current.history,
+          onForget: () => {
+            current.history.forget()
+            histories.current.delete(current.historyKey)
+          },
           onBack: goBack,
           onOpenChapter: (no, jump) => openChapter(current.bookId, no, jump),
         })
@@ -4925,7 +5075,8 @@ window.__ModuleLoader__.load({
           bookId: current.bookId,
           no: current.no,
           jump: current.jump || null,
-          session: readerSession(current.bookId, current.no),
+          session: readerSession(),
+          history: current.history,
           onBack: goBack,
           onSwitchChapter: switchChapter,
           onOpenIllustration: openIllustration,
@@ -4957,6 +5108,7 @@ window.__ModuleLoader__.load({
           key: 'shelf',
           t,
           appearanceMenu,
+          histories: histories.current,
           onOpenBook: openBook,
           onOpenWordbook: () => pushFrame({ view: 'wordbook' }),
           onOpenReview: () => pushFrame({ view: 'review' }),

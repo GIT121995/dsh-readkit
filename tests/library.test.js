@@ -92,3 +92,18 @@ test('blank first import leaves no book', async t => {
   assert.equal((await upload('   ')).code, 'NO_TEXT')
   assert.deepEqual(await books(), [])
 })
+
+test('reading keys are stable across note edits and isolated by library and edition', async t => {
+  const a = await fixture(t)
+  const b = await fixture(t)
+  await a.seed()
+  await b.seed()
+  const [first] = await a.books()
+  assert.match(first.readingKey, /^[0-9a-f]{64}$/)
+  assert.notEqual(first.readingKey, (await b.books())[0].readingKey)
+  await writeFile(path.join(a.book, 'notes/01.md'), 'updated notes')
+  assert.equal(first.readingKey, (await a.books())[0].readingKey)
+  await a.upload(text)
+  const versions = await a.books()
+  assert.equal(new Set(versions.map(book => book.readingKey)).size, 2)
+})

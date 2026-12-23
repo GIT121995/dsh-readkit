@@ -243,7 +243,12 @@ async function listBooks(library) {
       const dir = path.join(library, entry.name)
       const meta = JSON.parse(await readFile(path.join(dir, '00_meta.json'), 'utf8'))
       const done = await readDone(dir)
+      // Scope browser state to this library and edition without exposing source paths.
+      const readingKey = createHash('sha256').update(JSON.stringify([
+        path.resolve(dir), meta.source, meta.chars, meta.toc,
+      ])).digest('hex')
       books.push({
+        readingKey,
         id: entry.name,
         title: meta.book ?? entry.name,
         chars: meta.chars ?? 0,
