@@ -4,8 +4,8 @@
 
 - [x] RK-001–006. Protect existing books, stage imports, handle concurrent name collisions, share the library path and count only current chapters.
 - [x] RK-007–009. Offline backup and restore, bundled-library warning and regression tests.
-- [ ] RK-010. Verify the new GitHub Actions matrix on Windows and Linux.
-- [ ] RK-011. Run the release checklist and record the packaged DSH smoke test.
+- [x] RK-010. Verify the new GitHub Actions matrix on Windows and Linux.
+- [x] RK-011. Run the release checklist and record the packaged DSH smoke test.
 
 ## Next milestones
 
