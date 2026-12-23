@@ -20,3 +20,14 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: npm run check
       - run: npm test
+  reading:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --prefix tests/browser --no-save --ignore-scripts playwright@1.58.2 react@18.3.1 react-dom@18.3.1
+      - run: node tests/browser/node_modules/playwright/cli.js install --with-deps chromium --only-shell
+      - run: node tests/browser/reading.mjs

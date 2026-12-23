@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.6.0 · Reading in DSH
+
+- Resume a chapter from the shelf, restore its paragraph after reflow, and remember reading mode and study preferences per edition.
+- Mark chapters read or undo the mark at the end of a chapter. Note counts and CLI study progress remain separate.
+- Save reading records under the configured library in `.readkit/reading.json`. Restore them with a library backup. Stale windows cannot overwrite a newer saved revision.
+- Group text and study modes on narrow panels. Reuse paragraph and translation components during unrelated UI updates.
+- No additional service or sign-in is required. Use a single DSH host for each library and close it before offline backup or restore.
+
 ## v0.5.3
 
 - Import into a temporary directory and publish complete books under distinct names. Reimporting no longer replaces any previous edition. This uses extra disk space for each copy.

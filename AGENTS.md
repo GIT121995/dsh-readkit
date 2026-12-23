@@ -1,5 +1,7 @@
 # ReadKit development
 
+- This is a local DSH plugin. Use the existing DSH host, UI, model and credential services. Do not add standalone servers, daemons, database services, cloud sync or separate accounts. Store durable reading data under the configured library.
+
 - Keep the DSH panel, Agent and standalone Python engine compatible. Document any change to the interface between them in both READMEs.
 - Reproduce bugs with temporary fixtures before fixing them. Never run destructive scenarios against a personal library.
 - Treat original books, notes, translations and review history as user data. Stage imports on the destination filesystem. Never remove a published directory to handle a failed import.
