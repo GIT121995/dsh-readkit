@@ -101,8 +101,8 @@ pip install pyobjc-framework-Vision pyobjc-framework-Quartz
 - **添加书籍**：点面板右上角「添加书籍」，选择本地 EPUB / PDF / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2（≤ 50 MB）
   - Host 端保存临时文件并调用 `readkit.py ingest`，成功后自动刷新书架、展开新书
   - 导入失败和扫描版 PDF 等提示按界面语言显示在面板里
-  - 扫描版/纯图片 PDF 会自动 OCR；OCR 成功时导入提示里带 `OCR_USED`。只有切出 0 章（OCR 不可用、被关闭或未识别到文字）时才返回明确错误（`NO_TEXT`）并清理刚创建的空书目录，不会在书架留下 0 章书；仍可先用 `readkit_pages` 或 `render` 渲染页面，转录成 Markdown 后再导入
-  - 同名书再次导入会覆盖原有章节
+  - 扫描版/纯图片 PDF 会自动 OCR；OCR 成功时导入提示里带 `OCR_USED`。只有切出 0 章（OCR 不可用、被关闭或未识别到文字）时才返回明确错误（`NO_TEXT`），已有书籍不受影响，不会在书架留下 0 章书；仍可先用 `readkit_pages` 或 `render` 渲染页面，转录成 Markdown 后再导入
+  - 同名书自动另存为《书名 (2)》《书名 (3)》等，旧版及其笔记、译文和学习记录保留。面板、Agent 和 CLI 都使用此策略。
 
 书架、目录和原文来自只读接口 `GET /readkit/api/{books,book,chapter}`，直接读 `library/` 下的文件。全书搜索走 `GET /readkit/api/search?id=<书名>&q=<关键词>`，书签走 `GET / POST / DELETE /readkit/api/bookmarks`，书签保存在 `<library>/.readkit/bookmarks.json`。添加书籍走 `POST /readkit/api/import?name=<文件名>`，移除书籍走 `POST / DELETE /readkit/api/remove?id=<书名>`；两者都需要当前 Web 登录态。
 
@@ -264,6 +264,17 @@ python readkit/readkit.py illustrate list    library/书名
 - 书库 GET 接口只读且不允许路径穿越；上传接口要求 Web 登录态，文件名只保留 basename、扩展名走白名单，临时文件保存在 `root/.imports/` 并在入库后清理。学习层新增的写接口只写 `<library>/.readkit/`，同样不允许路径穿越和非法输入。
 - 服务默认只监听 `127.0.0.1`；如果把 host 改成局域网地址，这些接口也会一起暴露。
 - 插件依赖本机 `python`（Python 3.10+）和 `pymupdf`、`python-docx`、`beautifulsoup4`；扫描版 PDF 推荐 `rapidocr` + `onnxruntime`，Windows 内置 OCR、Tesseract 和 macOS Apple Vision（`pyobjc-framework-Vision` + `pyobjc-framework-Quartz`）为可选引擎/备选。
+
+## 离线备份与恢复
+
+关闭 DSH 和所有写入书库的工具。将第一条命令中的书库路径改成实际路径。两个目标目录都必须是新目录，且不能位于源目录中。
+
+```sh
+python readkit/readkit.py backup "D:/books/library" "D:/backups/readkit-01"
+python readkit/readkit.py restore "D:/backups/readkit-01" "D:/books/restored"
+```
+
+备份包含书库内的隐藏目录、笔记、译文和学习记录。恢复时会校验文件清单与 SHA-256，拒绝覆盖已有目录。确认恢复结果后，将 DSH 的 library 配置指向恢复目录。备份是未加密的本地副本，请妥善保管。书库外的原始文件和浏览器偏好需另行保存。自定义 root 时请同步更新 readkit.py，旧引擎不支持新的导入参数。
 
 ## License
 

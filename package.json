@@ -60,6 +60,7 @@
     "readkit/illustrate"
   ],
   "scripts": {
+    "test": "node --test && python -m unittest discover -s tests",
     "check": "node --check index.js && node --check client.js && node --check learning.js && node --check studio-llm.js && node --check studio.js && node --check illustrator.js"
   },
   "dsh": {
