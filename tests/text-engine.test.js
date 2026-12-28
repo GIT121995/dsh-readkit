@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -239,7 +239,8 @@ test('native illustration init mirrors CLI, reserves distinct drafts and accepts
   assert.deepEqual([a.edition, b.edition].sort(), ['01-v2', '01-v3'])
   for (const art of [a, b]) {
     assert.deepEqual(art, { ...expected, edition: art.edition,
-      editionDir: path.join(book, 'illustrated', art.edition) })
+      // Windows TEMP may use an 8.3 alias while the host returns the resolved path.
+      editionDir: await realpath(path.join(book, 'illustrated', art.edition)) })
     assert.deepEqual(await load(art), { ...old, edition: art.edition })
   }
   assert.deepEqual(await load(expected), old)
