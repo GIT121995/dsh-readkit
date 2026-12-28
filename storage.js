@@ -1,33 +1,4 @@
-// Serialize local writes in the DSH host. Publish only complete files.
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import path from 'node:path'
-
-const fileLocks = new Map()
-let tempSeq = 0
-
-export function withFileLock(file, fn) {
-  const previous = fileLocks.get(file) ?? Promise.resolve()
-  const run = previous.then(() => fn())
-  const tail = run.then(() => undefined, () => undefined)
-  fileLocks.set(file, tail)
-  tail.then(() => {
-    if (fileLocks.get(file) === tail) fileLocks.delete(file)
-  })
-  return run
-}
-
-export async function writeFileAtomic(file, data) {
-  await mkdir(path.dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.${tempSeq++}.tmp`
-  try {
-    await writeFile(tmp, data)
-    await rename(tmp, file)
-  } catch (error) {
-    await rm(tmp, { force: true }).catch(() => {})
-    throw error
-  }
-}
-
-export async function writeJsonAtomic(file, value) {
-  await writeFileAtomic(file, JSON.stringify(value, null, 2))
-}
+// Generated from src/storage.ts by npm run build
+import{lstat as t,mkdir as e,rename as i,rm as o,writeFile as r}from"node:fs/promises";import n from"node:path";export function missing(t){return t instanceof Error&&"code"in t&&t.code==="ENOENT"}export function isRecord(t){return!!t&&typeof t==="object"&&!Array.isArray(t)}const c=new Map;let a=0;export function withFileLock(t,e){const i=c.get(t)??Promise.resolve();const o=i.then(()=>e());const r=o.then(()=>undefined,()=>undefined);c.set(t,r);r.then(()=>{if(c.get(t)===r)c.delete(t)});return o}
+export async function writeFileAtomic(t,c){await e(n.dirname(t),{recursive:true});const s=`${t}.${process.pid}.${a++}.tmp`;try{await r(s,c);await i(s,t)}catch(t){await o(s,{force:true}).catch(()=>{});throw t}}export async function writeJsonAtomic(t,e){await writeFileAtomic(t,JSON.stringify(e,null,2))}export function withLibraryState(e,i){const o=n.join(e,".readkit");return withFileLock(n.join(o,"reading.json"),async()=>{const e=n.join(o,"removal-v1");const r=await t(e).catch(t=>{
+if(!missing(t))throw t});if(r)await(await import("./removal.js")).recoverRemoval(e);return i(e)})}

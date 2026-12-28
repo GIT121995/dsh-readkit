@@ -16,7 +16,19 @@ Beyond reading the original text, you can translate a foreign-language chapter i
 
 ## Installation
 
-Requirements: DeepSeek Harness `0.3.0-rc.2`, Python 3.10+, `pnpm` (a dependency of DSH plugin management).
+Requires DeepSeek Harness `0.3.0-rc.2` and `pnpm` for DSH plugin management.
+
+These requirements apply to `0.7.0`. Version 0.6.0 still requires Python for text imports.
+
+- **Without Python** you can import TXT, MD, Markdown and standard UTF-8 HTML, EPUB and DOCX in the panel or through the Agent, read existing books, inspect the table of contents and statistics, search for plain keywords, check progress, find the next chapter, create Feynman drafts and save retellings offline. Text imports try UTF-8, GB18030 and Big5 in order. If all fail, convert the file to UTF-8 to avoid silent data loss.
+- **Agent search** also handles literal alternatives such as `river|valley` and escaped metacharacters such as `C\+\+` locally. Individual terms can use line anchors, as in `^river$|valley$`. A single outer group is supported, for example `^(river|valley)$` or `(?:river|valley)$`. Literal text may surround the group, as in `^Chapter (1|2) end$`. In that case line anchors must be outside the group. These patterns support printable ASCII and U+4E00–U+9FFF, at most 16 nonempty terms and 512 characters including escapes. A single bracketed set of up to 16 ASCII letters, digits or U+4E00–U+9FFF characters such as `^[AaB]` also works locally with optional line anchors and literal text on either side. Single ranges `[A-Z]`, `[a-z]` and `[0-9]` work the same way, for example `^Part [0-9]$`. Ascending digit subranges such as `[1-9]` also work. You can combine up to three of those ranges in one set with an optional trailing underscore, as in `[A-Za-z0-9_]`. The set can repeat a fixed or bounded number of times from 1 through 8, for example `^Part [0-9]{1,3}$`. Panel search still treats punctuation literally.
+- **Compatibility** Node.js reads standard ZIP archives with EPUB spine entries and DOCX headings, paragraphs and simple tables, including vertical merges with consistent column spans. Local decoding covers HTML 4 entities, printable ASCII punctuation and common HTML 5 symbols such as `&Integral;`, `&check;` and `&OpenCurlyQuote;`. Common Word content controls are supported. If all EPUB body pages are short, nonempty text is kept in spine order. Text boxes, some tracked changes, nested tables, irregular merges and unsupported entities may require Python. Selected members have a combined 32 MiB inflated limit. Fallback checks the declared size of the entire archive. Corrupt, encrypted, ZIP64 and undecodable documents may fail directly.
+- **Python 3.10+ remains required** for other formats, PDF rendering, OCR, other Agent regular expressions, and the standalone CLI including backup and restore. Install the dependencies for the formats you need.
+- **Translations and illustrations** use Node.js for initialization, validation, publication and recovery. Generation uses the host model. `readkit_translate` and `readkit_illustrate` list drafts as well as published editions. Illustrations use a ready Chinese translation or a Chinese original.
+- **PDF imports** share one active job and four waiting slots per plugin instance across the panel and Agent. The 30-minute timeout includes waiting. PyMuPDF reads the text layer first. Only documents classified as scans trigger optional OCR. Mixed documents can omit image-only pages. The panel opens the original pages after upload. Turn pages, jump or zoom even while queued. Switch to provisional text as each scanned page finishes. Search and chapters become available after the whole book is saved.
+- **Resuming PDF imports** — Keep DSH running. You can close the panel and return to the shelf to check progress. Resume a failed or interrupted job to reuse finished pages with the same OCR engine. Uploaded PDFs, previews and checkpoints stay under `.readkit/imports/` in your library. Close a finished preview to free those files and keep the published chapters. Discarding a failed job removes its files and progress. Agent and CLI imports still wait for completion.
+
+**Before installing** choose a library path outside the plugin directory. Back up existing libraries and test the restore before upgrading or reinstalling. Choose one installation command below. The default npm package is the published version so check the installed version.
 
 ```sh
 # Install from npm
@@ -25,8 +37,8 @@ dsh plugin --profile web add dsh-readkit
 # Or install from GitHub
 dsh plugin --profile web add git+https://github.com/GIT121995/dsh-readkit.git
 
-# Install readkit's Python dependencies
-pip install pymupdf python-docx beautifulsoup4
+# Optional for text-only reading. Install Python packages for other formats as needed.
+pip install pymupdf python-docx beautifulsoup4 lxml
 
 # Recommended for scanned PDFs: RapidOCR, a high-accuracy cross-platform OCR engine
 pip install rapidocr onnxruntime
@@ -41,6 +53,22 @@ pip install pyobjc-framework-Vision pyobjc-framework-Quartz
 After restarting `dsh web`, click the "Reading library" button under any conversation's composer to open the panel in the right sidebar (the learning layer likewise takes effect only after restarting into the new Host/client processes). The plugin ships with the `readkit/` engine; the default book library is at `readkit/library/`, and the `root` / `library` config values can point to your own directories.
 
 When installed via npm, the plugin package directory may be replaced during upgrades, so it is recommended to configure `library` to a separate directory (for example `D:\books\library`) to avoid losing the book library and reading progress.
+
+### First launch and FAQ
+
+**Where do I set the library?** Stop DSH and edit `cordis.patch.yml` in the Web profile directory. Create it from this example if missing. Update `config.library` on an existing `id: readkit` entry or append the entry to the list. Keep other entries intact. Leave the plugin’s own bundled patch untouched.
+
+```yaml
+- id: readkit
+  config:
+    library: "D:/books/library"
+```
+
+Use your absolute library path and restart `dsh web`. The default `root` is the bundled `readkit` engine directory and `python` defaults to `python`. Leave both unchanged when moving only the library.
+
+- **Why is the shelf empty?** New libraries start empty. For an existing library, choose the parent of the book folders containing `00_meta.json` and restart `dsh web`. Restore a backup before opening it as a library.
+- **Why can I preview a scan but not search it?** Full-text search requires the completed book. Check image-only pages in mixed PDFs, rotated text and complex columns against the original.
+- **What if saving conflicts?** Copy unsaved work before reloading a stale window. For a recovery conflict, stop all writers and preserve the whole library including hidden directories and journals.
 
 ## Provided tools
 
@@ -59,7 +87,7 @@ When installed via npm, the plugin package directory may be replaced during upgr
 
 **PDF support** — Text PDFs are extracted from the PyMuPDF text layer. When bookmarks/outline entries are available, chapters follow the bookmark hierarchy (the shallowest level with at least two valid entries; if one chapter at that level covers at least 50% of the pages, the next deeper level is used instead), and entries starting on the same page are merged into one chapter with their titles kept in order. Without usable bookmarks, ingestion detects headings by font size (ignoring running headers/footers and page numbers) before falling back to the original heading/length splitter. Bookmark or font-size chapters record a 1-based physical page range (for example `12-30`), shown as source pages in the table of contents, at the top of the reader, and in `readkit toc`. Two-column pages are ordered left column then right column.
 
-Scanned PDFs are OCR'd automatically during ingestion. `READKIT_OCR_ENGINE` selects the engine (default `auto`): on Windows `auto` tries the chain `rapidocr,windows,tesseract`; on macOS `vision,rapidocr,tesseract`; on other systems `rapidocr,tesseract`. RapidOCR is the recommended high-accuracy cross-platform engine (`pip install rapidocr onnxruntime`); Windows built-in OCR (WinRT, called through Windows PowerShell 5.1) is only a fast fallback with lower accuracy; Apple Vision on macOS uses system frameworks (`pip install pyobjc-framework-Vision pyobjc-framework-Quartz`); Tesseract can be installed with a system package (for example `brew install tesseract tesseract-lang`), and `READKIT_TESSERACT_LANG` overrides its language list. Set `READKIT_OCR_ENGINE` to a single engine (`rapidocr|windows|vision|tesseract`) or a comma-separated priority chain such as `rapidocr,tesseract` or `vision,rapidocr`; unavailable or failed engines fall back down the chain, and unknown tokens are warned about and ignored. `off` (also `none`/`0`) disables OCR and keeps the old behaviour where scanned PDFs that yield zero chapters are rejected. RapidOCR OCRs page chunks in parallel on CPU, but a large scanned book can still take several minutes (63 pages may take a few minutes); panel imports and `readkit ingest` allow up to 30 minutes (`IMPORT_TIMEOUT = 1_800_000` ms). OCR results are recorded in `meta.extract.ocr` (`engine`, `pages`, `text_pages`, `chars`, `dpi`); with no usable bookmarks, scanned pages are split page by page with titles like `第 N 页` and keep their source page ranges. A successful OCR import shows an `OCR_USED` notice. If every engine is unavailable, disabled, or recognizes no text, the old warnings are kept (`meta.extract.ocr_error` records the reasons) and `readkit_pages` still renders page PNGs for a multimodal model; importing a scanned PDF that yields zero chapters fails explicitly (`NO_TEXT`) without changing existing books.
+Scanned PDFs are OCR'd automatically during ingestion. `READKIT_OCR_ENGINE` selects the engine (default `auto`): on Windows `auto` tries the chain `rapidocr,windows,tesseract`; on macOS `vision,rapidocr,tesseract`; on other systems `rapidocr,tesseract`. RapidOCR is the recommended high-accuracy cross-platform engine (`pip install rapidocr onnxruntime`); Windows built-in OCR (WinRT, called through Windows PowerShell 5.1) is only a fast fallback with lower accuracy; Apple Vision on macOS uses system frameworks (`pip install pyobjc-framework-Vision pyobjc-framework-Quartz`); Tesseract can be installed with a system package (for example `brew install tesseract tesseract-lang`), and `READKIT_TESSERACT_LANG` overrides its language list. Set `READKIT_OCR_ENGINE` to a single engine (`rapidocr|windows|vision|tesseract`) or a comma-separated priority chain such as `rapidocr,tesseract` or `vision,rapidocr`; unavailable or failed engines fall back down the chain, and unknown tokens are warned about and ignored. `off` (also `none`/`0`) disables OCR and keeps the old behaviour where scanned PDFs that yield zero chapters are rejected. RapidOCR reuses one engine across pages in a single process with up to two ONNX intra-op threads. Large scans can take several minutes. The panel and Agent allow 30 minutes including queue time. OCR results are recorded in `meta.extract.ocr` (`engine`, `pages`, `text_pages`, `chars`, `dpi`); with no usable bookmarks, scanned pages are split page by page with titles like `第 N 页` and keep their source page ranges. A successful OCR import shows an `OCR_USED` notice. If every engine is unavailable, disabled, or recognizes no text, the old warnings are kept (`meta.extract.ocr_error` records the reasons) and `readkit_pages` still renders page PNGs for a multimodal model; importing a scanned PDF that yields zero chapters fails explicitly (`NO_TEXT`) without changing existing books.
 
 **`readkit_translate`** — translates a foreign-language chapter into Simplified Chinese, aligns it by paragraph and writes it to disk (parameters: `action`, `book`, `chapter`, `file`, `glossaryFile`):
 
@@ -86,13 +114,16 @@ Open the panel with the "Reading library" button under any conversation's compos
 - **Single-panel view stack**: shelf → table of contents → reader → illustrated edition / wordbook / review all push and pop in the same panel; the slim top bar provides back, chapter navigation, bookmark, Appearance and immersive actions, and the reader is no longer nested under a book row. At 360–520px dock width and in full screen, the shelf, contents, reader, illustrated edition and Ask popup have no page-level horizontal overflow
 - **Continue reading** opens the most recently visited chapter directly from the shelf. Back still opens the contents. The reader restores the paragraph and offset when available, with scroll percentage as a fallback. Search and bookmark targets take priority.
 - **Reading and notes** are separate. Choose **Mark as read** at the end of a chapter or undo it there. The shelf bar counts explicit marks, not scroll events. Note counts, CLI progress and Agent study records keep their existing rules.
+- **Retell** opens a chapter exercise. Explain the main idea in your own words and choose **Save version**. Each version holds up to 4,000 UTF-16 code units. Reopen to revise the latest text and expand earlier versions to compare. Unsaved drafts live only in the current panel. Saving works offline and leaves notes and completion marks unchanged.
+- **Check with AI** sends your text and the start of the chapter to the default DSH model only on request. Checks cover up to 200 blocks and 24,000 UTF-16 code units, with a notice for partial coverage. Expand a paragraph number to see the original. The plugin checks exact quotes against the cited passage. Readers should still assess the interpretation. Feedback lasts until the exercise closes.
+- The panel uses `POST /readkit/api/retell` with `list`, `save` or `check` and the chapter response’s `sourceHash`. Saving requires the current version count as `base`. Stale sources or versions return 409. Offline backups include `<library>/<book>/.readkit/retell/<no>-<sourceHash>.json`. Removing a book removes its versions. Agent tools and Python commands are unchanged.
 - **Local reading records** are saved by the existing DSH plugin in `<library>/.readkit/reading.json`. Each edition keeps its latest chapter, paragraph offset, read marks, reading mode and study preferences. The file travels with an offline library backup. The browser caches pending changes and imports earlier browser-only progress on the next visit to that book. If two windows edit the same book, reload the stale window after the conflict warning. No separate service or account is required.
 - **Shelf**: one row per book, showing `read/total chapters` and a progress bar; each book has a **Remove book** button that, after confirmation, deletes the library copy (chapters, translations, illustrated editions, notes, bookmarks) without deleting the original file
 - **Table of contents**: click a book title to expand chapters; ✅/⬜ marks read status and the word count is on the right; PDF bookmark chapters also show their source pages (for example "p. 12-30")
 - **Original text**: click a chapter to read it directly in the panel — **it does not go through the model, does not consume context, and does not spend tokens**; PDF bookmark chapters show their source pages at the top of the reader
 - **Previous / next chapter**: switch buttons are provided at both the top and the end of a chapter; the buttons are automatically disabled at the first/last chapter
 - **Bookmarks**: add/remove a bookmark for the current chapter in one click in the reader (records the reading position); the table-of-contents view lists bookmarks, and clicking one jumps back to the corresponding chapter and position
-- **Full-book search and jump**: enter keywords in the table-of-contents view to search the whole book; results carry chapter, line number and context; clicking a result opens that chapter and scrolls to and highlights the matched text. Chapter text is cached in memory after a book is first opened, so repeated searches only scan memory
+- **Full-book search and jump**: enter keywords in the table-of-contents view to search the whole book; results carry chapter, line number and context; clicking a result opens that chapter and scrolls to and highlights the matched text. Search caches up to three recent books with an estimated 8 MiB combined text and line-index budget. Larger books are searched in batches and reloaded on demand. Searches check file identity, size and timestamps to refresh edited chapters. The shelf caches summaries and draft completion flags in memory and reads current progress on each visit.
 - **Return to the TOC position**: when you click "← Table of contents" to go back, the table of contents automatically scrolls to and highlights the chapter you were reading
 - **Six reading modes**: the reader's first-class mode rail shows "Original / Parallel / Chinese-only / Chinese + English / English + Chinese / Word glosses"; unavailable modes are disabled with a reason (for example, for an English chapter without a translation, Parallel, Chinese-only and Chinese + English say to translate first; a Chinese original offers only Original and Chinese + English). Parallel and Chinese-only require a ready, paragraph-aligned translation; mismatched paragraph counts disable parallel with a hint, and a stale translation is flagged
 - **Appearance and typography**: the top-bar "Appearance" button offers four backgrounds — paper (default), white, night and green. The whole panel (top bar, mode rail, action bar, sheets and popovers) and the reading paper follow together; with a dark host and no explicit choice it defaults to night. Five text sizes and five paragraph gaps can be chosen, and the choice is kept on this device. Body text is split on source blank-line blocks (CRLF included), so a chapter is no longer squashed into one paragraph; very short source blocks may become separate paragraphs
@@ -103,7 +134,7 @@ Open the panel with the "Reading library" button under any conversation's compos
 - **Immersive reading**: the "Immersive reading" button uses DSH's right-sidebar fullscreen mode; it keeps the slim chapter bar, the six-mode rail and the top action bar while hiding bookmarks/refresh and other chrome. ←/→ switch chapters; arrows are ignored while typing or while the dialog is open; Esc closes a dialog first and then exits. Leaving the reader exits fullscreen. It remains the same panel
 - **Refresh**: translations and illustrated editions generated in the panel refresh automatically; Refresh is only needed after external changes (for example generation done by an Agent in the conversation)
 - **Add book**: click "Add book" in the top-right corner of the panel and choose a local EPUB / PDF / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2 (≤ 50 MB)
-  - The Host saves a temporary file and calls `readkit.py ingest`; on success the shelf refreshes automatically and the new book is expanded
+  - The Host stages the upload locally. Node.js imports plain text and standard HTML, EPUB and DOCX files. The command `readkit.py ingest` handles other formats. After success the shelf refreshes and opens the new book.
   - Import failures and scanned-PDF hints are shown in the panel in the UI language
   - A scanned/image-only PDF is OCR'd automatically; when OCR succeeds, the import carries an `OCR_USED` notice. Only when extraction yields zero chapters (OCR unavailable, disabled, or no text recognized) is it rejected with an explicit `NO_TEXT` error without changing existing books; you can still transcribe it with `readkit_pages` / `render` to Markdown and import that instead
   - The panel, Agent and CLI save duplicate names as separate books such as Book (2). Existing chapters, translations and study records stay with the original.
@@ -143,16 +174,7 @@ library/<book name>/
     05-v2/ …
 ```
 
-### API and security
-
-- Chapter API `GET /readkit/api/chapter`: keeps `{no,title,chars,text}` and adds `language`, `blocks`, `translation`; `translation` contains `title`, `status`, `blocks`, `aligned`, `stale`, etc., and is `null` when missing or corrupted.
-- Illustrated edition API: `GET /readkit/api/illustrated?id=<book name>` lists ready editions and the viewing URL; `GET /readkit/editions?id=<book name>&edition=<edition>` returns the HTML read-only, with `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer` response headers, and rejects path traversal, draft editions and invalid input.
-- Translation publish validation: the file exists, the first line has a title, the number of translation blocks equals the current number of source blocks, and every block is non-empty; on failure it does not overwrite an existing ready translation or record.
-- Illustrated edition publish validation: non-empty, ≤ 8 MiB, contains `<html`; forbids `<script`, `javascript:`, `<iframe`, `<object`, `<embed`; forbids external `src`/`href` (`http(s)://` or `//`) and CSS `@import`. On failure it does not write `index.html` or mark it ready, and old editions are unaffected.
-- Generated HTML is treated as untrusted content: the read-only route carries CSP and the panel displays it in a `sandbox` iframe; scripts themselves are also rejected by publish validation.
-- Like `readkit`, the two new tools only call the local `readkit.py`; the read-only book library API rejects path traversal and never reads files outside the book library.
-- In-panel AI API: `POST /readkit/api/studio?action=ask` streams answers over SSE (nothing is persisted and no session is created); `POST ?action=translate` / `?action=illustrate` starts an in-process Host job, `GET ?action=job&id=` polls its stage/progress, and `POST ?action=cancel` cancels it. Jobs are not persisted; they are cleaned up 30 minutes after completion/failure and in-flight jobs are lost when the Host restarts. Upstream errors return short text without credentials or stack traces
-- In-panel illustrated editions: the model returns only a plan JSON and one inline SVG per figure; `illustrator.js` owns the template, CSS and body assembly and strictly validates each SVG (no scripts, external links, event attributes or dangerous elements; unique ids) before placing it in the HTML. The final file still goes through `illustrate publish`; up to 3 figures run in parallel, and only the failed figure is retried
+Publication backs up files and replaces the manifest last. After interruption, readers can use the prior edition. Translation initialization or another publish recovers the affected journal. This plugin and bundled CLI share `.edition-write-v1` per book. Retry a busy writer later. Avoid concurrent writes from older versions or other devices. On conflict stop writing and preserve the entire book including `.publish-v1`. See `docs/host-api.md`.
 
 ### Skills and templates
 
@@ -188,13 +210,7 @@ Choose "Chinese + English" / "English + Chinese" / "Word glosses" directly in th
 - **Caching and failure handling**: the model caches results by source-file content hash (invalidated automatically when the original/translation changes); word-gloss results are additionally separated by explanation language, and mixed-reading results by direction; grouped into chunks of about 1500 characters, with at most 2 concurrent groups and at most 2 retries per group. If the model output drifts, is badly formatted or makes no replacements, blocks that fail validation fall back to the base text; if a mixed-reading chapter has 0 replacements, an error is raised and nothing is cached. Partial fallback shows a warning in the UI.
 - **Generation only on click**: choosing a mode only reads configuration and cache; the content area shows a Generate entry, and the model is called only when you click "Generate". Changing the level/ratio/direction does not regenerate automatically. Word lookup is likewise triggered only by double-click/click.
 
-### Data, API and security
-
-- Learning data is written only to `<library>/.readkit/` (`<library>` is the book library root, alongside each book's directory; not inside book directories, and `chapters/`, `translations/`, `illustrated/` are untouched): `learning.json` (wordbook and FSRS state), `learning-cache.json` (lookup/generation cache and TTS index), `tts/<sha256>.wav`. The old `bookmarks.json` and old bookmarks are unaffected; the original text is unchanged.
-- New HTTP API: `GET/POST/DELETE /readkit/api/learning`, dispatched with `action=config|lookup|vocab|review|generate|tts|export`; it does not change legacy `/readkit/api` endpoints.
-- Validation and security: rejects path traversal, invalid book/chapter, invalid methods, invalid input and oversized request bodies; model output is rendered only as text (HTML/scripts in it are not executed), export is escaped and CSV formula injection is prefixed; raw error text from upstream model/speech services is not returned to the browser, avoiding leakage of credentials or internal stacks; the plugin still loads when services are missing.
-- Concurrency safety: wordbook/review/cache writes use in-process per-file serialization plus temp-file rename to avoid lost updates under concurrent requests.
-- Wordbook data is fail-closed: a missing `learning.json` is treated as an empty wordbook; if it exists but is corrupted or fails to read, an error is returned and the original file is preserved, so a single added word never overwrites old words with empty data; corrupted cache parses can be safely rebuilt.
+Under the library’s `.readkit/` directory, `learning.json` stores words and review history, `learning-cache.json` stores generated entries and the speech index, and `tts/` holds audio files. Offline backups include all three.
 
 ### DSH service dependencies and verification status
 
@@ -221,31 +237,6 @@ Choose "Chinese + English" / "English + Chinese" / "Word glosses" directly in th
 
 The plugin's built-in `readkit.py` can also be used standalone; for full commands and output structure see [readkit/README.md](readkit/README.md); for the reading protocol see [readkit/STUDY.md](readkit/STUDY.md); for the translation and illustrated edition skills see [readkit/translate/SKILL.en.md](readkit/translate/SKILL.en.md), [readkit/illustrate/SKILL.en.md](readkit/illustrate/SKILL.en.md).
 
-Common commands:
-
-```powershell
-python readkit/readkit.py ingest "C:\path\to\book.epub"
-python readkit/readkit.py next library/书名
-python readkit/readkit.py show library/书名 5
-python readkit/readkit.py search library/书名 "关键词"
-python readkit/readkit.py show library/书名 5 --lang zh
-python readkit/readkit.py feynman library/书名 5
-python readkit/readkit.py render "扫描版.pdf" --pages 1-14
-```
-
-Translations and illustrated editions:
-
-```powershell
-python readkit/readkit.py translate init    library/书名 5
-python readkit/readkit.py translate publish library/书名 5 --file C:\path\to\zh-05.md
-python readkit/readkit.py translate list    library/书名
-python readkit/readkit.py illustrate init    library/书名 5 --mode story
-python readkit/readkit.py illustrate publish library/书名 05-v1 --file C:\path\to\book-05.html
-python readkit/readkit.py illustrate list    library/书名
-```
-
-The new commands output JSON to stdout.
-
 ## Design constraints
 
 - **Search first**: `search` returns the original text rather than a summary, because summaries decay and the original does not.
@@ -265,20 +256,42 @@ The new commands output JSON to stdout.
 - Bookmarks and search are still located by the original text; the bookmark button is hidden in translation mode, and a search hit switches back to original mode.
 - Reading appearance (background, text size, paragraph gap) is kept in this browser's localStorage and is not synced across devices/accounts; clearing site storage returns to the default paper ground and standard size. Paragraphs follow the source blank-line blocks and the source text is not rewritten; very short blocks may become separate paragraphs.
 - The learning layer supports single chapters only: word glosses and Mixed English-Chinese (英混中) need a non-Chinese original chapter; Mixed Chinese-English (中混英) needs a ready Chinese translation of the chapter or a Chinese original book; there is no pre-generation and no background polling — generation and lookup happen only on user action. Real DSH models have been verified; pronunciation falls back to browser speech when `textToSpeech` is unavailable; automated acceptance uses contract test doubles.
-- Book library GET endpoints are read-only and do not allow path traversal; the upload endpoint requires the Web login session, the file name keeps only the basename, extensions go through a whitelist, and temporary files are stored in `root/.imports/` and cleaned up after ingestion. The learning layer's new write endpoints only write `<library>/.readkit/`, likewise disallowing path traversal and invalid input.
+- Book library GET endpoints are read-only and do not allow path traversal; the upload endpoint requires the Web login session, the file name keeps only the basename, extensions go through a whitelist, and the Host stages text, HTML, EPUB and DOCX uploads in `<library>/.readkit/imports/` and other uploads in `root/.imports/`. It cleans up both after ingestion. The learning layer's new write endpoints only write `<library>/.readkit/`, likewise disallowing path traversal and invalid input.
 - The service listens only on `127.0.0.1` by default; if you change host to a LAN address, these endpoints are exposed as well.
-- The plugin depends on local `python` (Python 3.10+) and `pymupdf`, `python-docx`, `beautifulsoup4`; `rapidocr` + `onnxruntime` are recommended for scanned PDFs, while Windows built-in OCR, Tesseract and macOS Apple Vision (`pyobjc-framework-Vision` + `pyobjc-framework-Quartz`) are optional engines/fallbacks.
+- PDF uses pymupdf. The Python fallback uses python-docx for Word, beautifulsoup4 for HTML and EPUB, and lxml for EPUB. `rapidocr` + `onnxruntime` are recommended for scanned PDFs, while Windows built-in OCR, Tesseract and macOS Apple Vision (`pyobjc-framework-Vision` + `pyobjc-framework-Quartz`) are optional engines/fallbacks.
+
+## Model calls and local writes
+
+Each DSH plugin context runs up to 3 model calls and queues 24 more. Queue time counts toward the timeout. Identical lookup or study requests share generation until the last caller disconnects. An adapter that ignores cancellation keeps its slot until it settles.
+
+Panel cancellation ends when the commit begins. The bundled `translate publish` accepts `--expect-source-hash` and `--expect-target-version` to reject stale writes.
+
+## Development and build
+
+DSH loads the shipped JavaScript. Edit `src/*.ts` for parsers, imports, storage and basic reading tools. The matching root JS files are generated. Edit `ui/client.js` and `ui/*.ts` for the panel. The build combines them and uses Terser to generate the root `client.js`. Build tools are not shipped with the plugin. On Node 22+ run `npm ci --prefix tools/ts --ignore-scripts` once, then `npm run build`, `npm run check`, `npm test` and `npm run size`. Full tests require Python 3.10+. Commit the sources and generated JS together for direct Git installs.
 
 ## Offline backup and restore
 
 Close DSH and other writers first. Replace the source library path with your actual path. Both destinations must be new directories outside their sources.
+
+Run these commands from the plugin root. Backup and restore require Python 3.10+ without OCR or document parsing packages.
 
 ```sh
 python readkit/readkit.py backup "D:/books/library" "D:/backups/readkit-01"
 python readkit/readkit.py restore "D:/backups/readkit-01" "D:/books/restored"
 ```
 
+**Upgrades, reinstalls and rollback**
+
+1. Finish imports and generation, then stop all writers. If your books are inside the plugin directory, restore the backup to a new external directory first. Changing `library` does not move books. Keep the pre-upgrade backup, version and configuration.
+2. After installation, point `library` at the external copy and restart `dsh web`. Check books, text, progress, notes and reviews. If the shelf is empty, check the path before importing again.
+3. To roll back, back up the newer library separately. Reinstall the previous version and restore its pre-upgrade backup to another new directory. Switch `library` to that copy. Later changes do not merge automatically. Keep older writers away from newer libraries and pending recovery journals.
+
 Backups include hidden library files, notes, translations and learning records. Restore checks the file inventory and SHA-256 hashes and refuses existing destinations. Verify the restored copy before pointing the DSH library setting to it. Protect these unencrypted copies. External originals and browser preferences are separate. If using a custom root, update readkit.py alongside the plugin for the new import protocol.
+
+Book removal stages affected progress, bookmarks and learning cache files under `.readkit/removal-v1`. The next shelf or state access retries rollback before the book move or cleanup after it. Conflicts with external edits preserve the recovery directory and block affected writes. Stop writing and keep the library and recovery directory together before checking backups. This coordinates one host and does not guarantee recovery from power loss or concurrent external writers.
+
+Select the actual library or backup directory. Source symlinks and Windows directory junctions are rejected. Damaged bookmarks block bookmark operations and book removal with HTTP 500. Unsupported vocabulary formats or unreadable word records block vocabulary and review writes. Keep the original files before recovering from a verified copy.
 
 ## License
 

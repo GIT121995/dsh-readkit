@@ -1,0 +1,3 @@
+// Generated from src/python.ts by npm run build
+import{execFile as t}from"node:child_process";import o from"node:path";import{promisify as r}from"node:util";const n=r(t);export async function callPython(t,r,e,i=24e4){e?.throwIfAborted();const s=o.join(t.root,"readkit.py");const c=n(t.python,[s,...r],{cwd:t.root,timeout:i,signal:e,windowsHide:true,maxBuffer:32*1024*1024,env:{...process.env,PYTHONIOENCODING:"utf-8",PYTHONUTF8:"1"}});const d=new Promise(t=>c.child.once("close",()=>t()));try{const{stdout:t}=await c;return t.trim()}catch(t){
+await d;e?.throwIfAborted();if(!(t instanceof Error))throw t;const o="stdout"in t?t.stdout:"";const r="stderr"in t?t.stderr:"";throw new Error((String(o??"")+String(r??"")).trim()||t.message)}}

@@ -1,0 +1,35 @@
+--- a/static-suite.mjs
++++ b/static-suite.mjs
+@@ -176,8 +176,13 @@
+     assertIncludes(studio, 'callLlm', 'studio uses shared callLlm')
+     assertMatches(studio, /illustrator\.js/, 'studio.js must dynamically use illustrator.js')
+-    assertMatches(studio, /action\s*===?\s*['"]ask['"]|case\s+['"]ask['"]|['"]ask['"]\s*:/, 'studio ask action')
+-    assertMatches(studio, /action\s*===?\s*['"]translate['"]|case\s+['"]translate['"]|['"]translate['"]\s*:/, 'studio translate action')
+-    assertMatches(studio, /action\s*===?\s*['"]illustrate['"]|case\s+['"]illustrate['"]|['"]illustrate['"]\s*:/, 'studio illustrate action')
+-    assertMatches(studio, /action\s*===?\s*['"]cancel['"]|case\s+['"]cancel['"]|['"]cancel['"]\s*:/, 'studio cancel action')
++    // Follow the query binding even when the build shortens local names.
++    const action = studio.match(/\bconst\s+([\w$]+)\s*=\s*[\w$]+\.get\(['"]action['"]\)/)?.[1]
++    assert(action, 'studio reads the action parameter')
++    for (const name of ['ask', 'translate', 'illustrate', 'cancel']) {
++      const checks = [...studio.matchAll(/([\w$]+)\s*===\s*['"](\w+)['"]/g)]
++      assert(checks.some(([, key, value]) => key === action && value === name), 'studio action ' + name)
++    }
++    assertMatches(studio, /\.publish\([^,]+,\s*\{\s*kind:\s*['"]translate['"]/, 'studio publishes translations')
++    assertMatches(index, /publish:\s*async[^;]*?import\(['"]\.\/editions\.js['"]\)\)\.publishEdition\(/, 'native publisher wiring')
+     assert(!/sessions\.create|openSession/.test(studio), 'studio.js must not create sessions')
+     assert(index.includes('/readkit/api/studio'), 'index.js must register /readkit/api/studio')
+@@ -198,7 +203,11 @@
+     assertMatches(illustrator, /<script|script/i, 'SVG validation rejects scripts')
+     assertMatches(illustrator, /foreignObject/, 'SVG validation rejects foreignObject')
+-    assertMatches(illustrator, /callPython|helpers\.callPython/, 'illustrator uses helpers.callPython')
+-    assertMatches(illustrator, /illustrate/, 'illustrator invokes readkit.py illustrate')
+-    assertMatches(illustrator, /publish/, 'illustrator publishes via readkit.py')
++    assert(!illustrator.includes('callPython'), 'illustrator must not spawn the legacy engine')
++    assertMatches(illustrator, /\.publish\([^,]+,\s*\{\s*kind:\s*['"]illustrate['"],\s*content:\s*Buffer\.from\(/, 'illustrator publishes native HTML')
++    const editions = await source(pluginDir, 'editions.js')
++    const binding = editions.match(/\bpublishFiles(?:\s+as\s+([\w$]+))?[^}]*\}\s*from\s*['"]\.\/publication\.js['"]/)
++    assert(binding, 'native journal publisher import')
++    const calls = [...editions.matchAll(/await\s+([\w$]+)\(/g)]
++    assert(calls.filter(([, fn]) => fn === (binding[1] || 'publishFiles')).length === 2, 'both editions use the journal')
+     assertMatches(illustrator, /page\.html|templateDir/, 'illustrator reuses the page template')
+     assert(!/sessions\.create|openSession/.test(illustrator), 'illustrator.js must not create sessions')
