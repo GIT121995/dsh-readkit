@@ -292,6 +292,11 @@ try {
     await back()
     assert.match(await alpha.locator('[data-readkit-read-count]').innerText(), /0\/2/)
     assert.equal(await alpha.locator('[data-readkit-note-count]').innerText(), notes)
+    // Cover both a fresh panel and an uninterrupted session.
+    if (lang === 'zh') {
+      await page.reload()
+      await locate('resume="alpha"').waitFor()
+    }
     // Simulate a wall clock correction between books without changing
     // the system clock. The latest read must still win across a reload.
     await page.evaluate(() => {

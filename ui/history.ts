@@ -62,6 +62,10 @@ function readingHistory(book: ShelfBook, onWarning: (key: ReadingWarning) => voi
     level: isStudyLevel(saved?.level) ? saved.level : 'B1',
     ratio: typeof saved?.ratio === 'number' && Number.isInteger(saved.ratio) && saved.ratio >= 5 && saved.ratio <= 30 ? saved.ratio : 12,
   }
+  // Reloading the panel must preserve ordering across books after a clock rollback.
+  if (state.last && Number.isSafeInteger(state.updated) && state.updated < Number.MAX_SAFE_INTEGER) {
+    histories.lastWrite = Math.max(histories.lastWrite, state.updated)
+  }
   let timer: number | undefined, pending: ReadingSnapshot | null = null
   let running = false, forgotten = false, conflict = false
   let previous = ''
