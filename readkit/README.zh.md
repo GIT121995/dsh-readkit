@@ -235,7 +235,7 @@ python readkit.py illustrate list library/书名
 - **其他系统 `auto`**：`rapidocr,tesseract`。
 - **引擎选择**：`READKIT_OCR_ENGINE` 可以写单个引擎（`rapidocr|windows|vision|tesseract`），也可以写逗号分隔的优先级链（如 `rapidocr,tesseract`、`vision,rapidocr`）；不可用或失败的引擎按链回退，未知 token 会在 stderr 警告并忽略。`off`（以及 `none`、`0`）关闭 OCR，保持旧行为：0 章拒绝导入。
 - **Tesseract**：用系统包管理器安装（例如 `brew install tesseract tesseract-lang`）；`READKIT_TESSERACT_LANG` 可覆盖语言列表（否则依次优先 `chi_sim+eng`、`chi_sim`、`eng` 或首个可用语言）。
-- **耗时**：RapidOCR 会在 CPU 上按页块并行识别，但大书（例如 63 页）仍可能耗时数分钟；面板导入和 `readkit ingest` 最长允许 30 分钟（`IMPORT_TIMEOUT = 1_800_000` 毫秒）。
+- **耗时**：RapidOCR 在单进程内逐页复用一个引擎，ONNX 算子内线程最多 4 个。长扫描件可能耗时数分钟。面板和 Agent 导入限时 30 分钟，含排队时间。
 - **结果**：`00_meta.json` 记录 `extract.ocr`（`engine`、`pages`、`text_pages`、`chars`、`dpi`）；没有可用书签时按页切章，标题为「第 N 页」并保留来源页码；OCR 成功导入会给出 `OCR_USED` 提示。
 - **回退**：引擎链中所有引擎都不可用或失败时保留原有警告（`extract.ocr_error` 记录原因），0 章时 `ingest` 仍失败；引擎跑完但未识别到文字时会写 `extract.ocr_error` 并停止后续尝试。
 

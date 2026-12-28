@@ -1,5 +1,6 @@
 # ReadKit development
 
+- Follow the [development handbook](DEVELOPMENT.zh.md) for package and runtime budgets. Run npm run size before committing. For performance-sensitive changes, compare npm run perf and the relevant browser or host measurements against the previous version.
 - This is a local DSH plugin. Use the existing DSH host, UI, model and credential services. Do not add standalone servers, daemons, database services, cloud sync or separate accounts. Store durable reading data under the configured library.
 
 - Keep the DSH panel, Agent and standalone Python engine compatible. Document any change to the interface between them in both READMEs.

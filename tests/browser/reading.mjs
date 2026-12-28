@@ -1,39 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
-import path from 'node:path'
+import { chromium, html, files } from './harness.mjs'
 
-const require = createRequire(import.meta.url)
-const { chromium } = await import(process.env.READKIT_PLAYWRIGHT_URL || 'playwright')
-const files = { client: await readFile('client.js', 'utf8') }
-for (const pkg of ['react', 'react-dom']) {
-  const dir = process.env.READKIT_REACT_DIR || path.join(path.dirname(require.resolve(pkg + '/package.json')), 'umd')
-  files[pkg] = await readFile(path.join(dir, pkg + '.development.js'), 'utf8')
-}
-
-const html = `<!doctype html><meta charset="utf-8"><style>html,body,#app{height:100%;margin:0}*{box-sizing:border-box}</style>
-<div id="app"></div><script src="/react"></script><script src="/react-dom"></script>
-<script>
-window.__ModuleLoader__ = {load(plugin) {
-  let labels
-  plugin.factory(() => React).apply({
-    effect(fn) { fn() },
-    sidebarRightTabs: { register() {} },
-    locale: {
-      register(ns, dict) { labels = dict },
-      bind() { return k => labels[location.search === '?en' ? 'en' : 'zh'][k] }
-    },
-    slots: {
-      inject(name, fn) { if (name === 'sidebar.right.pane.tab') fn() },
-      register(slot, Panel) {
-        ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(Panel))
-      }
-    }
-  })
-}}
-</script><script src="/client"></script>`
-
-const blocks = Array.from({ length: 120 }, (_, i) => 'Paragraph ' + i + '. A quiet valley and a long road. '.repeat(6))
+files.client = await readFile('client.js', 'utf8')
+const measure = process.argv.includes('--perf')
+const blocks = Array.from({ length: measure ? 270 : 120 }, (_, i) => 'Paragraph ' + i + '. A quiet valley and a long road. '.repeat(6))
 const toc = [1, 2].map(no => ({ no, title: 'Chapter ' + no, done: no === 1 }))
 const books = ['alpha', 'beta'].map(id => ({ id, title: 'Book ' + id, chapters: 2, done: 1, toc }))
 const browser = await chromium.launch({ headless: true })
@@ -42,7 +13,12 @@ try {
     const page = await browser.newPage({ viewport: { width: 380, height: 740 } })
     page.setDefaultTimeout(6000)
     const errors = []
+    const versions = []
     const disk = new Map()
+    const upload = Promise.withResolvers()
+    const imported = { id: 'scan', title: 'Scan', chapters: 3, done: 0 }
+    let pending
+    let added = false
     let durable = false
     let failSave = false
     page.on('pageerror', e => errors.push(e.message))
@@ -53,6 +29,24 @@ try {
       if (Object.hasOwn(files, action)) return route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: files[action] })
       const book = books.find(b => b.id === url.searchParams.get('id'))
       const no = Number(url.searchParams.get('no'))
+      if (action === 'scans') return route.fulfill({ json: { jobs: pending ? [pending, { ...pending, id: 'invalid', name: {} }] : [] } })
+      if (action === 'import' && url.searchParams.has('scan')) {
+        assert.equal(url.searchParams.get('scan'), pending.id)
+        pending = url.searchParams.get('action') === 'retry' ? { ...pending, state: 'ready' } : null
+        return route.fulfill({ json: { ok: true, job: pending } })
+      }
+      if (action === 'import') return upload.promise.then(() => {
+        added = true
+        return route.fulfill({ json: { ok: true, book: imported } })
+      })
+      if (action === 'retell') {
+        const data = route.request().postDataJSON()
+        if (data.action === 'save') versions.push({ text: data.text, saved: Date.now() })
+        if (data.action === 'check') return route.fulfill({ json: { ok: true, partial: true, feedback: [{
+          paragraph: 1, quote: 'A quiet valley', comment: lang === 'zh' ? '这条路经过哪里？' : 'Where does the road pass?',
+        }] } })
+        return route.fulfill({ json: { ok: true, versions } })
+      }
       if (action === 'reading') {
         const { id, base, state } = route.request().postDataJSON()
         if (failSave) return route.fulfill({ status: 500, json: { ok: false } })
@@ -62,9 +56,11 @@ try {
       }
       const rows = durable ? books.map(b => ({ ...b, readingKey: b.id, reading: disk.get(b.id) || null })) : books
       const responses = {
-        books: { books: rows }, book, bookmarks: { bookmarks: [] }, illustrated: { editions: [] },
+        books: { books: added ? [...rows, imported] : rows }, book, bookmarks: { bookmarks: [{ ...toc[1], offset: 12 }] }, illustrated: { editions: [] },
         chapter: { no, title: 'Section ' + no, text: blocks.join('\n\n'), blocks, language: 'en',
           translation: no === 2 ? { aligned: true, blocks: blocks.map((_, i) => '译文' + i) } : null },
+        search: { total: 1, results: [{ ...toc[1], offset: 15, length: 5, match: 'quiet' }] },
+        learning: { llm: { available: true } },
         remove: { ok: true },
       }
       return route.fulfill({ json: responses[action] ?? {} })
@@ -79,9 +75,175 @@ try {
     const resume = locate('resume')
     await locate('open-book').first().waitFor()
     assert.equal(await resume.count(), 0)
+    if (!measure && !process.argv.includes('--probe')) {
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'Scan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('delayed fixture'),
+      })
+      const busy = page.locator('button[aria-busy=true]')
+      await busy.waitFor()
+      await click('open-book="beta"')
+      await locate('bookview').waitFor()
+      await back()
+      await locate('open-book').first().waitFor()
+      assert.equal(await busy.count(), 1, 'returning to the shelf lost the pending import')
+      upload.resolve()
+      await locate('open-book="scan"').waitFor()
+      assert.equal(await busy.count(), 0)
+      pending = { id: 'job-123456', name: '笔记.pdf', total: 0, done: 0,
+        state: lang === 'zh' ? 'failed' : 'interrupted' }
+      await page.reload()
+      await locate('scan-open').waitFor()
+      assert.equal(await locate('scan-open').count(), 1)
+      await click('scan-open')
+      await locate('scan-reader').waitFor()
+      assert.match(await locate('scan-retry').innerText(), lang === 'zh' ? /继续导入/ : /Resume|Retry|Continue/)
+      page.once('dialog', dialog => dialog.dismiss())
+      await click('scan-clear')
+      await click('scan-retry')
+      await locate('scan-state="ready"').waitFor()
+      await click('scan-clear')
+      await locate('scan-open').waitFor({ state: 'detached' })
+      assert.equal(pending, null)
+    }
     await click('open-book="alpha"')
+    if (process.argv.includes('--probe')) {
+      await click('open-chapter="2"')
+      await original.waitFor()
+      const reads = await scroll.evaluate(async el => {
+        let count = 0
+        const bounds = el.getBoundingClientRect
+        el.getBoundingClientRect = function () { count++; return bounds.call(this) }
+        el.scrollTop = 900
+        for (let i = 0; i < 100; i++) el.dispatchEvent(new Event('scroll'))
+        window.dispatchEvent(new Event('pagehide'))
+        const saved = Object.keys(localStorage).filter(k => k.startsWith('readkit.reading.'))
+          .map(k => JSON.parse(localStorage[k])).find(s => s.last === 2)
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        el.getBoundingClientRect = bounds
+        return { count, ratio: saved?.positions?.[2]?.ratio }
+      })
+      assert.ok(reads.ratio > 0)
+      await back()
+      await page.evaluate(() => {
+        const get = window.fetch
+        window.fetch = (url, options) => {
+          if (String(url).includes('/search?')) {
+            window.startedSearch = true
+            return new Promise(resolve => {
+              options?.signal?.addEventListener('abort', () => {
+                window.stoppedSearch = true
+                resolve(Response.json({ total: 1, results: [{ no: 1, title: 'stale-query-hit' }] }))
+              })
+            })
+          }
+          if (!String(url).includes('/chapter?')) return get(url, options)
+          window.started = true
+          return new Promise((resolve, reject) => {
+            options?.signal?.addEventListener('abort', () => {
+              window.stopped = true
+              reject(new DOMException('Stopped', 'AbortError'))
+            })
+          })
+        }
+      })
+      await click('open-chapter="1"')
+      await page.waitForFunction(() => window.started)
+      await back()
+      await locate('bookview').waitFor()
+      await page.waitForFunction(() => window.stopped)
+      const aborted = await page.evaluate(() => !!window.stopped)
+      console.log(lang, '100 scroll events', reads, 'request aborted', aborted)
+      assert.ok(reads.count <= 2 && aborted)
+      await locate('search').fill('delayed query')
+      await page.waitForFunction(() => window.startedSearch)
+      await click('search-clear')
+      await page.waitForFunction(() => window.stoppedSearch)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.equal(await locate('search').inputValue(), '')
+      assert.ok(!(await page.locator('body').innerText()).includes('stale-query-hit'))
+      assert.deepEqual(errors, [])
+      await page.close()
+      continue
+    }
+    if (measure) {
+      const times = []
+      for (let i = 0; i <= 20; i++) {
+        await locate('open-chapter="2"').waitFor()
+        const elapsed = await page.evaluate(async () => {
+          const start = performance.now()
+          document.querySelector('[data-readkit-open-chapter="2"]').click()
+          while (!document.querySelector('[data-readkit-original-text] p')) {
+            if (performance.now() - start > 5000) throw Error('Chapter render timed out')
+            await new Promise(requestAnimationFrame)
+          }
+          // Include layout. Does not measure display compositing or a real DSH backend.
+          if (!document.querySelector('[data-readkit-scroll]').scrollHeight) throw Error('Empty chapter')
+          return performance.now() - start
+        })
+        if (i) times.push(elapsed)
+        await back()
+      }
+      times.sort((a, b) => a - b)
+      console.log(lang, 'chapter layout (ms)', { samples: times.length,
+        median: Math.round((times[9] + times[10]) / 2), p95: Math.round(times[18]), max: Math.round(times[19]) })
+      assert.deepEqual(errors, [])
+      await page.close()
+      continue
+    }
+    // A jump starts in the original even with a saved study preference.
+    // It must not override subsequent manual mode changes.
+    for (const entry of ['bookmark', 'result']) {
+      if (entry === 'result') {
+        await locate('search').fill('quiet')
+        await click('search-submit')
+      }
+      await click(entry)
+      await original.waitFor()
+      for (const mode of ['mixed-zh-en', 'parallel', 'zh', 'mixed-en-zh', 'annotate']) {
+        const button = locate(`reading-mode="${mode}"`)
+        await button.click()
+        assert.equal(await button.getAttribute('aria-pressed'), 'true', entry + ' ' + mode)
+        if (mode.startsWith('mixed')) await locate('study-generate').waitFor()
+      }
+      if (entry === 'result') await click('reading-mode="original"')
+      await back()
+    }
     await click('open-chapter="2"')
     await original.waitFor()
+    await page.setViewportSize({ width: 360, height: 740 })
+    await click('retell')
+    const sheet = locate('retell-sheet')
+    const input = sheet.locator('textarea')
+    await input.fill('A long road.')
+    await click('retell-save')
+    await sheet.locator('summary').first().waitFor()
+    await click('retell-check')
+    await sheet.locator('blockquote').waitFor()
+    assert.match(await sheet.innerText(), /仅核对|Only the beginning/)
+    await sheet.locator('summary').first().click()
+    assert.ok((await sheet.innerText()).includes(blocks[0]))
+    assert.ok(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    if (process.env.READKIT_PREVIEW_DIR) {
+      await page.screenshot({ path: path.join(process.env.READKIT_PREVIEW_DIR, 'retell-' + lang + '.png') })
+    }
+    await input.fill('An old road leads through a valley.')
+    assert.match(await sheet.innerText(), /修改前|earlier draft/)
+    await page.keyboard.press('Escape')
+    await click('retell')
+    await page.waitForFunction(() => !document.querySelector('[data-readkit-retell-sheet] textarea').readOnly)
+    assert.equal(await input.inputValue(), 'An old road leads through a valley.')
+    await click('retell-save')
+    await sheet.locator('summary').nth(1).waitFor()
+    await click('retell-close')
+    await click('immersive')
+    await page.setViewportSize({ width: 1152, height: 800 })
+    await click('retell')
+    await sheet.locator('summary').nth(1).waitFor()
+    assert.equal(await input.inputValue(), versions[1].text)
+    await page.keyboard.press('Escape')
+    await page.locator('[data-readkit-immersive-state="on"]').waitFor()
+    await click('immersive')
+    await page.setViewportSize({ width: 380, height: 740 })
     const modes = locate('modes')
     assert.equal(await modes.locator('button').count(), 6)
     assert.ok(await modes.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
@@ -130,11 +292,19 @@ try {
     await back()
     assert.match(await alpha.locator('[data-readkit-read-count]').innerText(), /0\/2/)
     assert.equal(await alpha.locator('[data-readkit-note-count]').innerText(), notes)
+    // Simulate a wall clock correction between books without changing
+    // the system clock. The latest read must still win across a reload.
+    await page.evaluate(() => {
+      const now = Date.now
+      Date.now = () => now() - 5000
+    })
     await click('open-book="beta"')
     await click('open-chapter="2"')
     await original.waitFor()
     await back()
     await back()
+    await locate('resume="beta"').waitFor()
+    await page.reload()
     await locate('resume="beta"').waitFor()
     page.once('dialog', dialog => dialog.accept())
     await click('remove-book="beta"')

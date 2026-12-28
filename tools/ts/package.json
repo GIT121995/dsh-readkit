@@ -1,0 +1,10 @@
+{
+  "name": "readkit-typescript-tools",
+  "private": true,
+  "devDependencies": {
+    "@types/node": "22.18.0",
+    "@types/react": "18.3.23",
+    "terser": "5.44.1",
+    "typescript": "5.9.3"
+  }
+}

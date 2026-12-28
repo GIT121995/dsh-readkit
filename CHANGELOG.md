@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.7.0 · Retelling and progressive PDF import
+
+See the [release checklist](HANDOFF.zh.md) for validation scope and known limitations.
+
+### Before upgrading
+
+- Finish imports and generation, close DSH and stop other writers. Back up the library and restore it to a new directory outside the plugin before replacing the installed package. See [backup and restore](README.md#offline-backup-and-restore) or the [Chinese guide](README.zh.md).
+- Keep the previous version, configuration and verified backup. To roll back, back up new work separately, reinstall the older plugin and restore its original snapshot to another directory. Later edits are not merged automatically. Do not use an older writer to recover a newer transaction.
+- If you use a custom engine directory, update it with the plugin. Python 3.10+ is still required for the standalone CLI, backup and restore, PDF handling, OCR and some complex imports and searches.
+
+### Reading and importing
+
+- Switch reading modes after opening a bookmark or search result. The initial jump still targets the original text.
+- Retell chapters offline and save multiple versions with the book. Request DSH model feedback and expand verified quotes in the original text.
+- Preview original PDF pages while a scan is processed. Return to the shelf to resume interrupted work. Close completed previews to reclaim temporary files. Published chapters remain available.
+- Import text and supported HTML, EPUB and DOCX files locally without starting Python. Preserve common Word content controls and nonempty short pages in EPUBs made entirely of short entries.
+- Keep Word layout XML and hidden web comments out of imported text. Preserve ruby annotations. A document with no readable text is rejected.
+- Preserve existing per-book reading record extensions and maintain recent-book ordering during clock corrections within a panel.
+
+### Reliability and limitations
+
+- Validate pending changes and recovery copies before rolling back book removal or publishing translations and illustrated editions. Preserve recovery files when a conflict is detected.
+- Keep the existing DSH integration and local library format. No new runtime npm dependencies. Reading and plain keyword search remain available without a model.
+- Retelling checks use the first 200 paragraphs at most, capped at 24,000 UTF-16 code units. Later evidence may be missed. Matching a quote does not validate a model’s interpretation. Live-model feedback has not passed independent review.
+- Complex PDF reading order and rotated text still need visual review. Image-only pages in mixed PDFs may be omitted. Backup copies are unencrypted and exclude original files outside the library and browser-only preferences.
+
 ## v0.6.0 · Reading in DSH
 
 - Resume a chapter from the shelf, restore its paragraph after reflow, and remember reading mode and study preferences per edition.

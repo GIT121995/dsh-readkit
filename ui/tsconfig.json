@@ -1,0 +1,51 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "None",
+    "moduleResolution": "node",
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "typeRoots": [
+      "../tools/ts/node_modules/@types"
+    ],
+    "types": [
+      "react"
+    ],
+    "strict": true,
+    "noEmitOnError": true,
+    "newLine": "lf",
+    "outFile": "../client.reader.js"
+  },
+  "files": [
+    "learning.ts",
+    "history.ts",
+    "paragraphs.ts",
+    "viewport.ts",
+    "requests.ts",
+    "text-views.ts",
+    "scans.ts",
+    "icons.ts",
+    "labels.ts",
+    "preferences.ts",
+    "styles.ts",
+    "controls.ts",
+    "markdown.ts",
+    "sheets.ts",
+    "vocabulary.ts",
+    "reader-controls.ts",
+    "library.ts",
+    "chapter.ts",
+    "ask.ts",
+    "study.ts",
+    "lookup.ts",
+    "reader-keys.ts",
+    "study-view.ts",
+    "reader.ts",
+    "navigation.ts",
+    "jobs.ts",
+    "panel.ts",
+    "module.ts"
+  ]
+}

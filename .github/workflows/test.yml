@@ -18,7 +18,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - run: npm ci --prefix tools/ts --ignore-scripts
+      - run: npm run build
+      - run: git diff --exit-code
       - run: npm run check
+      - run: npm run size
       - run: npm test
   reading:
     runs-on: ubuntu-24.04
@@ -31,3 +35,4 @@ jobs:
       - run: npm install --prefix tests/browser --no-save --ignore-scripts playwright@1.58.2 react@18.3.1 react-dom@18.3.1
       - run: node tests/browser/node_modules/playwright/cli.js install --with-deps chromium --only-shell
       - run: node tests/browser/reading.mjs
+      - run: node tests/browser/reading.mjs --probe

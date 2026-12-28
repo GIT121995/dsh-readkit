@@ -1,0 +1,20 @@
+# Host API reference
+
+## API and security
+
+- Chapter API `GET /readkit/api/chapter`: keeps `{no,title,chars,text}` and adds `language`, `blocks`, `translation`; `translation` contains `title`, `status`, `blocks`, `aligned`, `stale`, etc., and is `null` when missing or corrupted.
+- Illustrated edition API: `GET /readkit/api/illustrated?id=<book name>` lists ready editions and the viewing URL; `GET /readkit/editions?id=<book name>&edition=<edition>` returns the HTML read-only, with `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer` response headers, and rejects path traversal, draft editions and invalid input.
+- Translation publish validation: the file exists, the first line has a title, the number of translation blocks equals the current number of source blocks, and every block is non-empty; on failure it does not overwrite an existing ready translation or record.
+- Illustrated edition publish validation: non-empty, ≤ 8 MiB, contains `<html`; forbids `<script`, `javascript:`, `<iframe`, `<object`, `<embed`; forbids external `src`/`href` (`http(s)://` or `//`) and CSS `@import`. On failure it does not write `index.html` or mark it ready, and old editions are unaffected.
+- Generated HTML is treated as untrusted content: the read-only route carries CSP and the panel displays it in a `sandbox` iframe; scripts themselves are also rejected by publish validation.
+- Translation and illustration initialization and publication use the shared TypeScript writer. The read-only book library API rejects path traversal and never reads files outside the book library.
+- In-panel AI API: `POST /readkit/api/studio?action=ask` streams answers over SSE (nothing is persisted and no session is created); `POST ?action=translate` / `?action=illustrate` starts an in-process Host job, `GET ?action=job&id=` polls its stage/progress, and `POST ?action=cancel` cancels it. Jobs are not persisted; they are cleaned up 30 minutes after completion/failure and in-flight jobs are lost when the Host restarts. Upstream errors return short text without credentials or stack traces
+- In-panel illustrated editions: the model returns only a plan JSON and one inline SVG per figure; `illustrator.js` owns the template, CSS and body assembly and strictly validates each SVG (no scripts, external links, event attributes or dangerous elements; unique ids) before placing it in the HTML. The host validates the final file before publishing. Up to 3 figures run in parallel, and only the failed figure is retried
+
+## Data, API and security
+
+- Learning data is written only to `<library>/.readkit/` (`<library>` is the book library root, alongside each book's directory; not inside book directories, and `chapters/`, `translations/`, `illustrated/` are untouched): `learning.json` (wordbook and FSRS state), `learning-cache.json` (lookup/generation cache and TTS index), `tts/<sha256>.wav`. The old `bookmarks.json` and old bookmarks are unaffected; the original text is unchanged.
+- New HTTP API: `GET/POST/DELETE /readkit/api/learning`, dispatched with `action=config|lookup|vocab|review|generate|tts|export`; it does not change legacy `/readkit/api` endpoints.
+- Validation and security: rejects path traversal, invalid book/chapter, invalid methods, invalid input and oversized request bodies; model output is rendered only as text (HTML/scripts in it are not executed), export is escaped and CSV formula injection is prefixed; raw error text from upstream model/speech services is not returned to the browser, avoiding leakage of credentials or internal stacks; the plugin still loads when services are missing.
+- Concurrency safety: wordbook/review/cache writes use in-process per-file serialization plus temp-file rename to avoid lost updates under concurrent requests.
+- Wordbook data is fail-closed: a missing `learning.json` is treated as an empty wordbook; if it exists but is corrupted or fails to read, an error is returned and the original file is preserved, so a single added word never overwrites old words with empty data; corrupted cache parses can be safely rebuilt.

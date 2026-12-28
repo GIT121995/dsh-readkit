@@ -1,6 +1,6 @@
 {
   "name": "dsh-readkit",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "description": "DeepSeek Harness plugin that turns local books into searchable chapters and reads them Feynman-style: readkit / readkit_pages / readkit_translate / readkit_illustrate tools plus a Reading library sidebar panel (Chinese translations, illustrated editions, word lookup and pronunciation, wordbook, FSRS review, Anki/CSV export, word glosses and mixed Chinese-English reading; reuses DSH model and speech services).",
   "license": "SEE LICENSE IN LICENSE",
@@ -41,7 +41,23 @@
     "index.js",
     "learning.js",
     "storage.js",
+    "library-index.js",
     "reading.js",
+    "bookmarks.js",
+    "removal.js",
+    "editions.js",
+    "publication.js",
+    "retell.js",
+    "book-tools.js",
+    "book-import.js",
+    "scans.js",
+    "python.js",
+    "text-import.js",
+    "text-parser.js",
+    "text-worker.js",
+    "documents.js",
+    "document-zip.js",
+    "model-tasks.js",
     "studio-llm.js",
     "studio.js",
     "illustrator.js",
@@ -62,8 +78,12 @@
     "readkit/illustrate"
   ],
   "scripts": {
+    "build": "node tools/ts/host.mjs && node tools/ts/reader.mjs",
+    "typecheck": "node tools/ts/host.mjs --check && node tools/ts/reader.mjs --check",
+    "size": "node benchmarks/runners/size.mjs",
+    "perf": "node --expose-gc benchmarks/runners/performance.mjs",
     "test": "node --test && python -m unittest discover -s tests",
-    "check": "node --check index.js && node --check client.js && node --check learning.js && node --check storage.js && node --check reading.js && node --check studio-llm.js && node --check studio.js && node --check illustrator.js"
+    "check": "npm run typecheck && node --check index.js && node --check client.js && node --check learning.js && node --check storage.js && node --check library-index.js && node --check reading.js && node --check bookmarks.js && node --check removal.js && node --check editions.js && node --check publication.js && node --check retell.js && node --check python.js && node --check book-import.js && node --check scans.js && node --check book-tools.js && node --check text-import.js && node --check text-parser.js && node --check text-worker.js && node --check documents.js && node --check document-zip.js && node --check model-tasks.js && node --check studio-llm.js && node --check studio.js && node --check illustrator.js"
   },
   "dsh": {
     "bundle": {

@@ -16,7 +16,19 @@
 
 ## 安装
 
-要求：DeepSeek Harness `0.3.0-rc.2`、Python 3.10+、`pnpm`（DSH 插件管理依赖）。
+基础环境为 DeepSeek Harness `0.3.0-rc.2` 与 DSH 插件管理所需的 `pnpm`。
+
+以下说明适用于 `0.7.0`。使用 0.6.0 时，文本导入仍需 Python。
+
+- **不需要 Python**　面板与 Agent 导入 TXT、MD、Markdown 和常规 UTF-8 HTML、EPUB、DOCX，阅读已有书籍、目录、统计、普通关键词搜索、进度、下一章、生成费曼讲稿和离线复述。文本导入按 UTF-8、GB18030、Big5 顺序尝试解码。都失败时请先转换为 UTF-8，避免静默丢字。
+- **Agent 搜索**　也能在本地处理 `山谷|溪流` 这样的多选词和 `C\+\+` 这样的转义元字符。每个词可带行首或行尾限定，如 `^山谷$|溪流$`，也支持一层外部分组，如 `^(山谷|溪流)$` 或 `(?:山谷|溪流)$`。分组两侧可以有固定文本，如 `^第(5|12|三)章$`，此时行首行尾限定只能写在分组外。此类表达式限可打印 ASCII 与 U+4E00–U+9FFF 汉字，最多 16 个非空词，含转义符共 512 字符以内。单个方括号字符集（如 `^[山河]`）也可本地匹配，限 16 个 ASCII 字母、数字或上述汉字，可带行首和行尾限定及前后字面文本。也支持单个范围 `[A-Z]`、`[a-z]` 或 `[0-9]`，如 `^第[0-9]章$`。也支持 `[1-9]` 等升序数字子范围。同一字符集内可组合最多三个上述范围，末尾可加下划线，例如 `[A-Za-z0-9_]`。字符集可带 1～8 次的固定或有界重复，如 `^第[0-9]{1,3}章$`。面板搜索仍按字面匹配。
+- **兼容范围**　Node.js 读取普通 ZIP 中的 EPUB 书脊与 DOCX 段落、标题和简单表格，支持列跨度一致的纵向合并。可本地解析 HTML 4 实体、可打印 ASCII 标点，以及 `&Integral;`、`&check;`、`&OpenCurlyQuote;` 等常用 HTML 5 出版符号。支持常见 Word 内容控件。EPUB 正文全是短页时按书脊顺序保留非空正文。文本框、部分修订、嵌套表格、不规则合并和其他未支持的实体可能需要 Python。压缩包中读取的条目解压后合计最多 32 MiB，兼容路径按全包声明的解压大小检查。损坏、加密、ZIP64 和无法解码的文档可能直接报错。
+- **仍需 Python 3.10+**　其他格式入库、PDF 渲染、OCR、其他 Agent 正则检索、独立 CLI（含备份恢复）。按所用格式安装对应依赖。
+- **翻译与插图**　面板和 Agent 通过 Node.js 初始化、校验、发布和恢复，生成仍使用宿主模型。`readkit_translate` 和 `readkit_illustrate` 的 `list` 返回 JSON，含草稿。插图优先使用已就绪的中文译文，否则需要中文原文。
+- **PDF 导入**　每个插件实例的面板与 Agent 共享 1 个执行名额和 4 个等待名额，30 分钟超时包含等待。PyMuPDF 先提取文字层，整本判为扫描版才尝试可选 OCR。混合文档中的纯图片页可能缺字。面板上传完成后自动打开原页，可翻页、跳页、放大，已识别的页可切换为文字。排队期间也可预览。识别文字未经最终清理，整书完成后才可搜索和按章阅读。
+- **继续导入**　保持 DSH 运行即可关闭面板。重开书架查看进度，遇到失败或中断时点“继续导入”，同一引擎可复用已完成页。上传的 PDF、预览和识别进度暂存在书库的 `.readkit/imports/`。完成后点“关闭预览”释放这些文件，正式章节保留。失败时点“丢弃”会清除暂存和进度。Agent 与 CLI 仍等待导入完成。
+
+**首次安装前**　准备一个位于插件目录之外的书库目录。已有书库请先按下方步骤备份，确认副本可恢复后再升级或重装。以下安装命令任选其一，npm 默认安装已发布版本，安装后请核对实际版本。
 
 ```sh
 # 从 npm 安装
@@ -25,8 +37,8 @@ dsh plugin --profile web add dsh-readkit
 # 或从 GitHub 安装
 dsh plugin --profile web add git+https://github.com/GIT121995/dsh-readkit.git
 
-# 安装 readkit 的 Python 依赖
-pip install pymupdf python-docx beautifulsoup4
+# 只读纯文本可跳过以下步骤，其他格式按需安装
+pip install pymupdf python-docx beautifulsoup4 lxml
 
 # 扫描版 PDF 推荐：RapidOCR，高精度跨平台 OCR 引擎
 pip install rapidocr onnxruntime
@@ -40,6 +52,22 @@ pip install pyobjc-framework-Vision pyobjc-framework-Quartz
 重启 `dsh web` 后，在任意对话的输入框下方点「读书库」即可在右侧栏打开面板（学习层同样需要重启到新的 Host/客户端进程后生效）。插件自带 `readkit/` 引擎；默认书库在 `readkit/library/`，可以用配置里的 `root` / `library` 指向自己的目录。
 
 通过 npm 安装时，插件包目录可能随升级被替换，建议把 `library` 配置到独立目录（例如 `D:\books\library`），避免书库和阅读进度丢失。
+
+### 首次启动与常见问题
+
+**如何指定书库？** 关闭 DSH，编辑 Web 配置目录下的 `cordis.patch.yml`。没有该文件时可按下面的示例创建。已有 `id: readkit` 时只修改其 `config.library`，没有时向列表追加这一项。保留其他配置，不要编辑插件安装目录内的同名文件。
+
+```yaml
+- id: readkit
+  config:
+    library: "D:/books/library"
+```
+
+把路径换成实际书库绝对路径，再重启 `dsh web`。`root` 默认指向随包的 `readkit` 引擎目录，`python` 默认是 `python`。只切换书库时无需改动这两项。
+
+- **书架为空？** 新库首次启动为空属正常。已有书库请选包含各本书目录的上级目录，书目录内应有 `00_meta.json`。切换后重启 `dsh web`。不要把备份根目录当作书库，先按下方说明恢复。
+- **预览能打开，为什么还搜不到正文？** 扫描件须等整本识别完成才能全文搜索。混排 PDF 的纯图片页、竖排文字及复杂分栏可能提取不全，请对照原页。
+- **保存冲突怎么办？** 先保留未提交内容，再刷新过期窗口。遇到恢复冲突时停止写入，保留整库和隐藏目录，勿直接删除日志。
 
 ## 提供的工具
 
@@ -58,7 +86,7 @@ pip install pyobjc-framework-Vision pyobjc-framework-Quartz
 
 **PDF 支持** — 文字型 PDF 用 PyMuPDF 文本层提取；有书签/目录时按书签层级切章（取最浅且至少含 2 条有效书签的层级，若该层单章覆盖全书 ≥50% 页数则自动下钻到更深层级），同一页开始的书签合并为一章并保留全部标题；无可用书签时先按文本字号/字体大小识别标题切章（过滤页眉页脚与页码），再回退到原有标题/长度切章。书签或字号切出的章节记录 1 基物理页范围（如 `12-30`），可在目录、阅读器顶部和 `readkit toc` 看到来源页码；双栏页面按先左栏、后右栏整理。
 
-扫描版 PDF 在入库时会自动 OCR。可用环境变量 `READKIT_OCR_ENGINE` 选择引擎（默认 `auto`）：Windows 的 `auto` 顺序为 `rapidocr,windows,tesseract`；macOS 为 `vision,rapidocr,tesseract`；其他系统为 `rapidocr,tesseract`。RapidOCR 是推荐的高精度跨平台引擎（`pip install rapidocr onnxruntime`）；Windows 内置 OCR（WinRT，经 Windows PowerShell 5.1 调用）只作为快速但准确率较低的备选；macOS 的 Apple Vision 走系统框架（`pip install pyobjc-framework-Vision pyobjc-framework-Quartz`）；Tesseract 可用系统包安装（例如 `brew install tesseract tesseract-lang`），`READKIT_TESSERACT_LANG` 可覆盖语言列表。`READKIT_OCR_ENGINE` 可以写单个引擎（`rapidocr|windows|vision|tesseract`），也可以写逗号分隔的优先级链（如 `rapidocr,tesseract`、`vision,rapidocr`）；不可用或失败的引擎按链回退，未知 token 会给出警告并忽略。`off`（以及 `none`/`0`）关闭 OCR，保持旧行为：0 章拒绝导入。RapidOCR 会在 CPU 上按页块并行识别，但大书仍可能耗时数分钟（63 页可能数分钟）；面板导入和 `readkit ingest` 最长允许 30 分钟（`IMPORT_TIMEOUT = 1_800_000` 毫秒）。OCR 结果记录在 `meta.extract.ocr`（`engine`、`pages`、`text_pages`、`chars`、`dpi`）；没有可用书签时按页切章，标题为「第 N 页」并保留来源页码。OCR 成功导入会给出 `OCR_USED` 提示。所有引擎都不可用、被关闭或没有识别到文字时保留原有警告（`meta.extract.ocr_error` 记录原因），`readkit_pages` 仍可渲染页面 PNG 交给多模态模型；只有 0 章时才以 `NO_TEXT` 明确失败并清理空书。
+扫描版 PDF 在入库时会自动 OCR。可用环境变量 `READKIT_OCR_ENGINE` 选择引擎（默认 `auto`）：Windows 的 `auto` 顺序为 `rapidocr,windows,tesseract`；macOS 为 `vision,rapidocr,tesseract`；其他系统为 `rapidocr,tesseract`。RapidOCR 是推荐的高精度跨平台引擎（`pip install rapidocr onnxruntime`）；Windows 内置 OCR（WinRT，经 Windows PowerShell 5.1 调用）只作为快速但准确率较低的备选；macOS 的 Apple Vision 走系统框架（`pip install pyobjc-framework-Vision pyobjc-framework-Quartz`）；Tesseract 可用系统包安装（例如 `brew install tesseract tesseract-lang`），`READKIT_TESSERACT_LANG` 可覆盖语言列表。`READKIT_OCR_ENGINE` 可以写单个引擎（`rapidocr|windows|vision|tesseract`），也可以写逗号分隔的优先级链（如 `rapidocr,tesseract`、`vision,rapidocr`）；不可用或失败的引擎按链回退，未知 token 会给出警告并忽略。`off`（以及 `none`/`0`）关闭 OCR，保持旧行为：0 章拒绝导入。RapidOCR 在单进程内逐页复用一个引擎，ONNX 算子内线程最多 2 个。长扫描件可能耗时数分钟。面板和 Agent 导入限时 30 分钟，含排队时间。OCR 结果记录在 `meta.extract.ocr`（`engine`、`pages`、`text_pages`、`chars`、`dpi`）；没有可用书签时按页切章，标题为「第 N 页」并保留来源页码。OCR 成功导入会给出 `OCR_USED` 提示。所有引擎都不可用、被关闭或没有识别到文字时保留原有警告（`meta.extract.ocr_error` 记录原因），`readkit_pages` 仍可渲染页面 PNG 交给多模态模型；只有 0 章时才以 `NO_TEXT` 明确失败并清理空书。
 
 **`readkit_translate`** — 把外文章节译成简体中文，按段落对齐后落盘（参数：`action`、`book`、`chapter`、`file`、`glossaryFile`）：
 
@@ -85,13 +113,16 @@ pip install pyobjc-framework-Vision pyobjc-framework-Quartz
 - **单面板视图栈**：书架 → 目录 → 阅读器 → 插图本 / 生词本 / 复习 都在同一个面板里进出；顶部 slim bar 提供返回、章节切换、书签、阅读外观和沉浸入口，阅读器不再嵌在书行下面；360–520px 停靠宽度和全屏下书架/目录/阅读器/插图本/Ask 弹窗均无页面级横向溢出
 - **继续阅读**：打开过章节后，书架上方显示最近一本书。点击可直接回到正文，返回时仍可查看目录。优先恢复段落和段内位置，无法匹配时按滚动比例恢复。搜索与书签跳转优先。
 - **读完与笔记**：在章末点击“标记为读完”，再次点击可以撤销。书架进度条统计手动标记的章节，旁边单列有笔记的章节数。翻到章末不会自动标记。已有笔记、CLI 的 progress 和 Agent 的学习记录保持原有规则。
+- **复述本章**。在阅读页点「复述」，用自己的话写下本章重点，点「保存这一版」。每版最多 4,000 个 UTF-16 代码单元。重新打开可接着修改，展开历史版本可对照旧稿。未保存的草稿只在当前面板内暂存。保存不调用模型，也不改变笔记或读完标记。
+- **AI 核对原文**。仅点击核对时，插件才将当前复述和本章开头最多 200 段、合计最多 24,000 个 UTF-16 代码单元的原文交给 DSH 默认模型。截断时会提示。点击段号可展开原文。插件校验引文是否出现在该段，模型的解读仍需自行判断。反馈只在本次打开的复述窗口显示。
+- 面板通过 `POST /readkit/api/retell`（`list`、`save`、`check`）读取版本、保存和核对。使用章节接口返回的 `sourceHash` 绑定原文，保存时用 `base` 指定已有版本数。原文或版本冲突返回 409。历史保存在 `<library>/<book>/.readkit/retell/<no>-<sourceHash>.json`，随离线备份恢复，移除书籍时一并删除。Agent 与 Python 命令保持兼容。
 - **本地阅读记录**：DSH 插件将每本书的最近章节、段落位置、读完标记、阅读模式和混读设置写入 `<library>/.readkit/reading.json`。换端口、清空浏览器缓存或恢复离线书库备份后，仍可从书库继续阅读。浏览器暂存待写入的更改，旧开发版仅存于浏览器的记录在下次打开对应书籍时迁入书库。两个窗口同时修改同一本书时，较旧的窗口会提示刷新。无需额外启动服务或注册账号。
 - **书架**：每本书一行，显示 `已读/总章数` 和进度条；每本书右侧有**移除书籍**按钮，确认后删除书库内副本（含章节、译文、插图本、笔记、书签），**不会删除原始文件**
 - **目录**：点书名展开章节，✅/⬜ 标已读，右侧是字数；PDF 书签章节并列显示来源页码（如「第 12-30 页」）
 - **原文**：点章节直接在面板里读，**不经过模型、不占上下文、不花 token**；PDF 书签章节在阅读器顶部显示来源页码
 - **上一章 / 下一章**：顶部和章尾都提供切换按钮，首尾章按钮自动禁用
 - **书签**：阅读器中一键添加/移除当前章节书签（记录阅读位置）；目录视图列出书签，点击跳回对应章节和位置
-- **全书搜索与跳转**：目录视图输入关键词检索全书，结果带章节、行号和上下文；点击结果直接打开对应章节并滚动高亮到匹配文字。章节文本在首次打开书后缓存在内存中，重复搜索只扫内存
+- **全书搜索与跳转**：目录视图输入关键词检索全书，结果带章节、行号和上下文；点击结果直接打开对应章节并滚动高亮到匹配文字。最多缓存最近搜索的 3 本书，正文和行索引的合计估算上限为 8 MiB。超过预算的书分批搜索，下次按需重读。每次搜索都检查章节的文件标识、大小和时间戳，识别到变动时重新读取对应章节。书架只在内存中缓存目录摘要和讲稿完成状态，打开时重新读取进度。
 - **返回目录定位**：点「← 目录」返回时，目录自动滚动到并高亮刚才读的章节
 - **六种阅读模式**：阅读器顶部的一级模式栏提供「原文 / 中外对照 / 纯中文 / 中混英 / 英混中 / 难词注释」；不可用的模式会禁用并说明原因（例如英文原章没有译文时，中外对照、纯中文、中混英会提示先译成中文；中文原章只开放原文与中混英）。有就绪且段落对齐的译文才启用对照/纯中文；段落数对不上时不提供对照并给出提示，原文变化导致译文过期时也会提示
 - **阅读外观与排版**：顶栏「外观」按钮提供纸黄（默认）、白色、夜间、绿色四套背景；切换时整个面板（顶栏、模式栏、动作区、弹层）与阅读纸面一起跟随，宿主暗色且尚未手动选择时自动用夜间。可调 5 档字号与 5 档段落间距，选择保存在本机。正文按源文件的空行分段（兼容 CRLF），不会再把整章挤成一段；极短句可能按源文件的块各自成段
@@ -102,7 +133,7 @@ pip install pyobjc-framework-Vision pyobjc-framework-Quartz
 - **沉浸阅读**：阅读器顶部的「沉浸阅读」按钮调用 DSH 右侧栏的全屏模式；保留 slim 章节栏、六种模式栏和顶部动作区，隐藏书签、刷新等无关 chrome。←/→ 翻章，输入或弹窗中不误触翻章，Esc 先关弹窗再退出；离开阅读器时自动退出全屏。整个阅读器始终是同一个面板
 - **刷新**：面板内生成的译文/插图本会自动刷新；只有外部改动（例如在对话里让 Agent 生成）后才需要点刷新重新拉取
 - **添加书籍**：点面板右上角「添加书籍」，选择本地 EPUB / PDF / DOCX / TXT / Markdown / HTML / MOBI / AZW3 / FB2（≤ 50 MB）
-  - Host 端保存临时文件并调用 `readkit.py ingest`，成功后自动刷新书架、展开新书
+  - Host 在本地暂存文件。纯文本与常规 HTML、EPUB、DOCX 由 Node.js 入库，其他格式调用 `readkit.py ingest`。成功后自动刷新书架、展开新书
   - 导入失败和扫描版 PDF 等提示按界面语言显示在面板里
   - 扫描版/纯图片 PDF 会自动 OCR；OCR 成功时导入提示里带 `OCR_USED`。只有切出 0 章（OCR 不可用、被关闭或未识别到文字）时才返回明确错误（`NO_TEXT`），已有书籍不受影响，不会在书架留下 0 章书；仍可先用 `readkit_pages` 或 `render` 渲染页面，转录成 Markdown 后再导入
   - 同名书自动另存为《书名 (2)》《书名 (3)》等，旧版及其笔记、译文和学习记录保留。面板、Agent 和 CLI 都使用此策略。
@@ -142,16 +173,7 @@ library/<书名>/
     05-v2/ …
 ```
 
-### 接口与安全
-
-- 章节接口 `GET /readkit/api/chapter`：保留 `{no,title,chars,text}`，新增 `language`、`blocks`、`translation`；`translation` 含 `title`、`status`、`blocks`、`aligned`、`stale` 等，缺失或损坏时为 `null`。
-- 插图本接口：`GET /readkit/api/illustrated?id=<书名>` 列出就绪版本与查看 URL；`GET /readkit/editions?id=<书名>&edition=<版本>` 只读返回 HTML，响应带 `Content-Security-Policy`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`，拒绝路径穿越、草稿版本与非法输入。
-- 译文发布校验：文件存在、首行有标题、译文块数等于当前原文块数、全部块非空；失败不会覆盖已有就绪译文或记录。
-- 插图本发布校验：非空、≤ 8 MiB、含 `<html`；禁止 `<script`、`javascript:`、`<iframe`、`<object`、`<embed`；禁止外部 `src`/`href`（`http(s)://` 或 `//`）与 CSS `@import`。失败不写 `index.html`、不置就绪，旧版本不受影响。
-- 生成的 HTML 视为不可信内容：只读路由带 CSP，面板内用 `sandbox` iframe 展示；脚本本身也会被发布校验拒绝。
-- 两个新工具与 `readkit` 一样只调用本地 `readkit.py`；书库只读接口拒绝路径穿越，不会读取书库外文件。
-- 面板内 AI 接口：`POST /readkit/api/studio?action=ask` 用 SSE 流式返回问答（不落盘、不建会话）；`POST ?action=translate` / `?action=illustrate` 启动 Host 进程内的 job，`GET ?action=job&id=` 轮询阶段/进度，`POST ?action=cancel` 取消；job 不持久化，完成/失败后 30 分钟清理，Host 重启会丢失运行中的任务。上游错误只回短文本，不透露凭据或堆栈
-- 面板内插图本的模型只产出规划 JSON 与单幅内联 SVG；模板、CSS 和正文装配由 `illustrator.js` 完成，单幅 SVG 经严格校验（拒绝 script/外链/事件属性/危险元素，ID 唯一）后才进入 HTML，最终仍由 `illustrate publish` 校验；最多 3 幅并行，失败只重试失败的那一幅
+发布先保存旧文件，最后替换清单。中断后，面板仍可读取旧版。再次初始化译文或发布对应版本时会恢复或清理。新版插件和随包 CLI 通过书目录下的 `.edition-write-v1` 互斥，遇忙请稍后重试。不要并行使用旧版或其他设备写入同一本书。发生冲突请停写并保留完整书目录，含 `.publish-v1`。详见 `docs/host-api.zh.md`。
 
 ### 技能与模板
 
@@ -187,13 +209,7 @@ library/<书名>/
 - **缓存与失败处理**：模型按源文件内容哈希缓存结果（原文/译文变了自动失效）；难词注释结果再按解释语言区分缓存，混读结果按方向区分缓存；按约 1500 字分组、组间并发最多 2、每组最多重试 2 次。模型输出漂移、格式不对或没有替换时，校验失败的块回退底本；混读整章 0 替换则报错且不缓存。部分回退会在界面显示警告。
 - **只有点击才生成**：选择模式只读取配置和缓存，内容区显示生成入口；只有点「生成」才调用模型；切换等级/比例/方向不会自动重新生成。查词同样只由双击/点击触发。
 
-### 数据、接口与安全
-
-- 学习数据只写 `<library>/.readkit/`（`<library>` 是书库根目录，与各书目录并列；不写进书目录，也不动 `chapters/`、`translations/`、`illustrated/`）：`learning.json`（生词与 FSRS 状态）、`learning-cache.json`（查词/生成缓存与 TTS 索引）、`tts/<sha256>.wav`。旧 `bookmarks.json` 和旧书签不受影响；原文不改。
-- 新 HTTP 接口：`GET/POST/DELETE /readkit/api/learning`，用 `action=config|lookup|vocab|review|generate|tts|export` 分发；不改变 `/readkit/api` 的旧接口。
-- 校验与安全：拒绝路径穿越、非法书章、非法方法、非法输入和超大请求体；模型输出只当文本渲染（不执行其中的 HTML/脚本），导出做转义并对 CSV 公式注入加前缀防护；不把上游模型/语音服务的原始错误文本返回浏览器，避免凭据或内部堆栈泄露；服务缺失时插件仍能加载。
-- 并发安全：生词/复习/缓存写采用进程内按文件串行化加临时文件重命名，避免并发请求丢更新。
-- 生词数据 fail-closed：`learning.json` 缺失时视为空生词本；已存在但损坏或读取失败时返回错误并保留原文件，不会在一次新增词时用空数据覆盖旧生词；缓存解析损坏可安全重建。
+生词和复习记录存入书库 `.readkit/learning.json`，生成缓存和语音索引存入 `learning-cache.json`，语音文件位于 `tts/`。这些文件均包含在本地书库备份中。
 
 ### DSH 服务依赖与验证状态
 
@@ -220,31 +236,6 @@ library/<书名>/
 
 插件内置的 `readkit.py` 也可以单独使用，完整命令和输出结构见 [readkit/README.zh.md](readkit/README.zh.md)；读书协议见 [readkit/STUDY.zh.md](readkit/STUDY.zh.md)；译文与插图本技能见 [readkit/translate/SKILL.md](readkit/translate/SKILL.md)、[readkit/illustrate/SKILL.md](readkit/illustrate/SKILL.md)。
 
-常用命令：
-
-```powershell
-python readkit/readkit.py ingest "C:\path\to\book.epub"
-python readkit/readkit.py next library/书名
-python readkit/readkit.py show library/书名 5
-python readkit/readkit.py search library/书名 "关键词"
-python readkit/readkit.py show library/书名 5 --lang zh
-python readkit/readkit.py feynman library/书名 5
-python readkit/readkit.py render "扫描版.pdf" --pages 1-14
-```
-
-译文与插图本：
-
-```powershell
-python readkit/readkit.py translate init    library/书名 5
-python readkit/readkit.py translate publish library/书名 5 --file C:\path\to\zh-05.md
-python readkit/readkit.py translate list    library/书名
-python readkit/readkit.py illustrate init    library/书名 5 --mode story
-python readkit/readkit.py illustrate publish library/书名 05-v1 --file C:\path\to\book-05.html
-python readkit/readkit.py illustrate list    library/书名
-```
-
-新命令向 stdout 输出 JSON。
-
 ## 设计约束
 
 - **检索优先**：`search` 返回原文而不是摘要，因为摘要会衰减、原文不会。
@@ -264,20 +255,42 @@ python readkit/readkit.py illustrate list    library/书名
 - 书签与搜索仍按原文定位；译文模式下不显示书签按钮，搜索命中会切回原文模式。
 - 阅读外观（背景、字号、段落间距）保存在当前浏览器的 localStorage 中，不随账号跨设备同步；清除站点存储会回到默认纸黄和标准字号。正文分段跟随源文件的空行块，不重写原文；源文件中的极短块可能各自成段。
 - 学习层只支持单章：难词注释和英混中需要非中文原章；中混英需要本章就绪中文译文或中文原书；不预生成、不后台轮询，生成和查词都只在用户操作时发生。真实 DSH 模型已验证；`textToSpeech` 不可用时回退浏览器语音；自动化验收使用契约替身。
-- 书库 GET 接口只读且不允许路径穿越；上传接口要求 Web 登录态，文件名只保留 basename、扩展名走白名单，临时文件保存在 `root/.imports/` 并在入库后清理。学习层新增的写接口只写 `<library>/.readkit/`，同样不允许路径穿越和非法输入。
+- 书库 GET 接口只读且不允许路径穿越；上传接口要求 Web 登录态，文件名只保留 basename、扩展名走白名单，纯文本、HTML、EPUB 和 DOCX 上传暂存于 `<library>/.readkit/imports/`，其他格式暂存于 `root/.imports/`，入库结束后清理。学习层新增的写接口只写 `<library>/.readkit/`，同样不允许路径穿越和非法输入。
 - 服务默认只监听 `127.0.0.1`；如果把 host 改成局域网地址，这些接口也会一起暴露。
-- 插件依赖本机 `python`（Python 3.10+）和 `pymupdf`、`python-docx`、`beautifulsoup4`；扫描版 PDF 推荐 `rapidocr` + `onnxruntime`，Windows 内置 OCR、Tesseract 和 macOS Apple Vision（`pyobjc-framework-Vision` + `pyobjc-framework-Quartz`）为可选引擎/备选。
+- PDF 使用 pymupdf。兼容引擎读取 DOCX 使用 python-docx，读取 HTML 和 EPUB 使用 beautifulsoup4，EPUB 还需 lxml。扫描版 PDF 推荐 `rapidocr` + `onnxruntime`，Windows 内置 OCR、Tesseract 和 macOS Apple Vision（`pyobjc-framework-Vision` + `pyobjc-framework-Quartz`）为可选引擎/备选。
+
+## 模型任务与本地写入
+
+每个 DSH 插件上下文最多同时执行 3 次模型调用，另有 24 个排队位置。等待时间计入超时。相同的查词或学习请求共享生成，最后一个请求断开后才取消。模型适配器如果忽略取消，占用的名额会保留到调用结束。
+
+面板提交开始后无法取消。随包 CLI 的 `translate publish` 可用 `--expect-source-hash` 和 `--expect-target-version` 拒绝过期写入。
+
+## 开发与构建
+
+运行插件只需要发布包中的 JavaScript。修改解析器、导入、存储和基础阅读工具时，编辑仓库的 `src/*.ts`，根目录同名 JS 由构建生成。面板源码位于 `ui/client.js` 和 `ui/*.ts`，构建时合并后用 Terser 压缩为根目录的 `client.js`。只修改源码，构建工具不随插件安装。开发环境使用 Node 22+，首次执行 `npm ci --prefix tools/ts --ignore-scripts`。修改后执行 `npm run build`、`npm run check`、`npm test` 和 `npm run size`。完整测试需要 Python 3.10+。提交源码和对应的 JS 产物，保证从 Git 安装也能直接加载。
 
 ## 离线备份与恢复
 
 关闭 DSH 和所有写入书库的工具。将第一条命令中的书库路径改成实际路径。两个目标目录都必须是新目录，且不能位于源目录中。
+
+在插件根目录运行以下命令。备份恢复只需 Python 3.10+，无需安装 OCR 或文档解析库。
 
 ```sh
 python readkit/readkit.py backup "D:/books/library" "D:/backups/readkit-01"
 python readkit/readkit.py restore "D:/backups/readkit-01" "D:/books/restored"
 ```
 
+**升级、重装与回退**
+
+1. 等待导入或生成结束，关闭所有写入者。若旧库在插件目录里，先把备份恢复到外部新目录。仅修改 `library` 不会搬迁旧书。记录原版本和配置，保留升级前备份。
+2. 升级或重装后，确认 `library` 指向外部副本，重启 `dsh web`。抽查书目、正文、阅读位置、笔记和复习记录。空书架先核对路径，避免重复导入。
+3. 回退时先单独备份新版书库，安装原版本，用升级前的备份恢复到另一新目录，再切换 `library`。新版新增记录不会自动合并。勿让旧版写入新版书库或处理未完成的恢复日志。
+
 备份包含书库内的隐藏目录、笔记、译文和学习记录。恢复时会校验文件清单与 SHA-256，拒绝覆盖已有目录。确认恢复结果后，将 DSH 的 library 配置指向恢复目录。备份是未加密的本地副本，请妥善保管。书库外的原始文件和浏览器偏好需另行保存。自定义 root 时请同步更新 readkit.py，旧引擎不支持新的导入参数。
+
+移除书籍前，插件在书库的 `.readkit/removal-v1` 暂存受影响的阅读进度、书签和学习缓存。下次访问书架或这些记录时，未提交的删除会尝试恢复，已提交的删除会继续清理。如果发现外部修改冲突，插件会保留恢复目录并阻止相关写入。请停止写入并保留书库和恢复目录，再核对备份。此机制仅协调同一宿主内的操作，不保证断电或跨进程并发安全。
+
+请直接指定实际书库或备份目录，源目录不能是符号链接或 Windows 目录联接。书签文件损坏时，书签接口和移除书籍会返回 500。生词本包含无法识别的记录或不兼容的版本时，写入也会被拒绝。请先保留原文件，再从已校验的副本恢复。
 
 ## License
 

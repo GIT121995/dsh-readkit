@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import zipfile
 from pathlib import Path
@@ -115,10 +116,10 @@ def strip_running_heads(pages: list[str], ratio: float = 0.35) -> list[str]:
 
 # ---------------------------------------------------------------- 提取器
 
-def _pdf_blocks(page) -> list[dict]:
-    """把 page.get_text("blocks") 规整成坐标 + 文本 + 是否图片块。"""
+def _pdf_blocks(layer) -> list[dict]:
+    """把 layer.extractBLOCKS() 规整成坐标 + 文本 + 是否图片块。"""
     out = []
-    for b in page.get_text("blocks"):
+    for b in layer.extractBLOCKS():
         if len(b) < 7:
             continue
         out.append(
@@ -207,10 +208,10 @@ def _two_column_page_text(blocks: list[dict], width: float) -> str:
 _PAGE_NUMBER_RE = re.compile(r"^[\-–—]?\s*\d{1,4}\s*[\-–—]?$")
 
 
-def _pdf_text_lines(page, page_no: int) -> list[tuple[int, str, float]]:
+def _pdf_text_lines(layer, page_no: int) -> list[tuple[int, str, float]]:
     """收集一页的文本行 (页码, 文本, 字号)；行内字号按字符数加权。"""
     out: list[tuple[int, str, float]] = []
-    for block in page.get_text("dict").get("blocks", []):
+    for block in layer.extractDICT().get("blocks", []):
         if block.get("type", 0) != 0:
             continue
         for line in block.get("lines", []):
@@ -393,6 +394,19 @@ def _clean_ocr_page(text: str) -> str:
 
 def _ocr_windows_pdf(doc) -> list[str]:
     """用 Windows 自带 WinRT OCR（win_ocr.ps1）识别每一页，250dpi 渲染。"""
+    if _scan is None:
+        return _windows_batch(doc)
+    pages = []
+    for number, page in enumerate(doc, 1):
+        text = _checkpoint("windows", number)
+        if text is None:
+            text = _windows_batch([page])[0]
+            _scan_page("windows", number, text)
+        pages.append(text)
+    return pages
+
+
+def _windows_batch(doc):
     if sys.platform != "win32":
         raise RuntimeError("Windows OCR 仅支持 Windows")
     script = Path(__file__).resolve().parent / "win_ocr.ps1"
@@ -459,7 +473,7 @@ def _ocr_windows_pdf(doc) -> list[str]:
         if not isinstance(data, list):
             raise RuntimeError("Windows OCR 输出格式错误")
 
-    pages = [""] * doc.page_count
+    pages = [""] * len(images)
     for item in data:
         if not isinstance(item, dict):
             continue
@@ -467,112 +481,133 @@ def _ocr_windows_pdf(doc) -> list[str]:
             page_no = int(item.get("page"))
         except (TypeError, ValueError):
             continue
-        if 1 <= page_no <= doc.page_count:
+        if 1 <= page_no <= len(images):
             pages[page_no - 1] = str(item.get("text") or "")
     return pages
 
 
-def _rapidocr_create_engine(threads: int):
-    """在需要识别时才导入并创建 RapidOCR 引擎（worker 内也会调用）。"""
+def _continuous_print(page):
+    # A tiny grayscale preview protects clear gutters and faint pages. Release
+    # decoded image data before loading the OCR models, even for long scans.
+    import pymupdf
+    try:
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(90/page.rect.width, 90/page.rect.width),
+                              colorspace=pymupdf.csGRAY)
+        center = pix.samples[pix.width//2::pix.width]
+        return sum(v < 220 for v in center) >= len(center)/6
+    finally:
+        pymupdf.TOOLS.store_shrink(100)
+
+
+def _rapidocr_detection_limit(doc) -> int | None:
+    """Only cap detection on pages that retain at least 736 pixels across."""
+    limit = 1152
+    for i in range(doc.page_count):
+        page = doc[i]
+        rect = page.rect
+        short, long = sorted((rect.width, rect.height))
+        # Keep the original small-image upscaling for the entire document if
+        # any page is small or unusually narrow.
+        if short * OCR_DPI["rapidocr"] < 736 * 72 or short * 1280 < long * 736:
+            return None
+        if limit == 1152 and (short * limit < long * 736 or not _continuous_print(page)):
+            limit = 1280
+    return limit
+
+
+def _rapidocr_create_engine(threads: int, detection_limit: int | None):
+    """在需要识别时才导入并创建 RapidOCR 引擎。"""
     from rapidocr import RapidOCR
 
-    return RapidOCR(
-        params={
-            "EngineConfig.onnxruntime.intra_op_num_threads": int(threads),
-            "Global.use_cls": False,
-            "Global.log_level": "error",
-        }
-    )
+    params = {
+        "EngineConfig.onnxruntime.intra_op_num_threads": int(threads),
+        "Rec.rec_batch_num": 3,
+        "Global.use_cls": False,
+        "Global.log_level": "error",
+    }
+    if detection_limit:
+        params["Det.limit_type"] = "max"
+        params["Det.limit_side_len"] = detection_limit
+    return RapidOCR(params=params)
+
+
+def _ocr_reading_order(lines, boxes, width):
+    """Restore column order only with a clear gutter and two substantial columns."""
+    if len(lines) < 12 or boxes is None or len(boxes) != len(lines):
+        return lines
+    left, right = [], []
+    for text, box in zip(lines, boxes):
+        xs = [p[0] for p in box]
+        lo, hi = min(xs), max(xs)
+        if lo < width / 2 < hi:
+            return lines
+        column = left if hi <= width / 2 else right
+        column.append((text, lo, hi, box[0][1]))
+    for column in (left, right):
+        if sum(len(t) >= 10 and b-a >= width/4 for t, a, b, _ in column) < 6:
+            return lines
+    if min(r[1] for r in right) - max(l[2] for l in left) < .04 * width:
+        return lines
+    if max(left[0][3], right[0][3]) >= min(left[-1][3], right[-1][3]):
+        return lines
+    return [row[0] for row in left + right]
 
 
 def _rapidocr_page_text(engine, page) -> str:
     pix = page.get_pixmap(dpi=OCR_DPI["rapidocr"])
-    result = engine(pix.tobytes("png"))
+    # RapidOCR accepts BGR arrays. Keep pix alive while viewing its RGB buffer.
+    import cv2
+    import numpy as np
+
+    rgb = np.frombuffer(pix.samples_mv, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    del rgb, pix
+    # Release decoded scans before the model allocates its working buffers.
+    import pymupdf
+    pymupdf.TOOLS.store_shrink(100)
+    result = engine(bgr)
     lines = getattr(result, "txts", None) or []
+    lines = _ocr_reading_order(lines, getattr(result, "boxes", None), bgr.shape[1])
     return "\n".join(str(t) for t in lines if t)
 
 
-def _rapidocr_worker(task) -> list[tuple[int, str]]:
-    """多进程 worker：打开同一 PDF，识别分到的页号列表（顶层函数，spawn 安全）。"""
-    pdf_path, page_numbers, threads = task
-    import pymupdf
-
-    engine = _rapidocr_create_engine(threads)
-    doc = pymupdf.open(pdf_path)
-    try:
-        return [
-            (page_no, _rapidocr_page_text(engine, doc[page_no - 1]))
-            for page_no in page_numbers
-        ]
-    finally:
-        doc.close()
-
-
-def _ocr_rapidocr_parallel(
-    pdf_path: str, total: int, workers: int, threads: int
-) -> list[str]:
-    """按页交错分块，多进程并行 OCR；结果按页号还原，长度等于总页数。"""
-    from concurrent.futures import ProcessPoolExecutor
-
-    tasks = [
-        (pdf_path, list(range(start, total + 1, workers)), threads)
-        for start in range(1, workers + 1)
-    ]
-    tasks = [task for task in tasks if task[1]]
-    pages = [""] * total
-    with ProcessPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
-        for batch in pool.map(_rapidocr_worker, tasks):
-            for page_no, text in batch:
-                if 1 <= page_no <= total:
-                    pages[page_no - 1] = text
-    return pages
-
-
 def _ocr_rapidocr_pdf(doc) -> list[str]:
-    """用 RapidOCR（150dpi）识别每一页；大书按页块多进程并行，失败回退单进程。"""
+    """逐页复用同一个引擎，避免每个进程加载模型及取消后遗留工作进程。"""
+    if not doc.page_count:
+        return []
     try:
-        from rapidocr import RapidOCR  # noqa: F401  (仅检测依赖，引擎懒加载)
-    except Exception as exc:
+        engine = _rapidocr_create_engine(max(1, min(2, os.cpu_count() or 1)), _rapidocr_detection_limit(doc))
+    except ImportError as exc:
         raise RuntimeError(
             "RapidOCR 不可用（pip install rapidocr onnxruntime）："
             + _brief_reason(exc)
         ) from exc
-
-    total = doc.page_count
-    cpu = os.cpu_count() or 1
-    workers = max(1, min(6, cpu // 2, max(1, total)))
-    threads = max(1, min(4, cpu // workers))
-    single_threads = max(1, min(4, cpu))
-
-    if total >= 8 and workers > 1:
-        pdf_path = str(getattr(doc, "name", "") or "")
-        if pdf_path and Path(pdf_path).is_file():
-            try:
-                return _ocr_rapidocr_parallel(
-                    str(Path(pdf_path).resolve()), total, workers, threads
-                )
-            except Exception as exc:
-                # 并行只是加速手段：任何异常回退单进程，避免整本失败。
-                print(
-                    "⚠️  RapidOCR 并行失败，回退单进程：" + _brief_reason(exc),
-                    file=sys.stderr,
-                )
-    if total == 0:
-        return []
-    try:
-        engine = _rapidocr_create_engine(single_threads)
     except Exception as exc:
         raise RuntimeError(f"RapidOCR 初始化失败：{_brief_reason(exc)}") from exc
 
-    pages: list[str] = []
-    for page_no, page in enumerate(doc, 1):
-        try:
-            pages.append(_rapidocr_page_text(engine, page))
-        except Exception as exc:
-            raise RuntimeError(
-                f"RapidOCR 第 {page_no} 页识别失败：{_brief_reason(exc)}"
-            ) from exc
-    return pages
+    # RapidOCR imports OpenCV. Avoid competing page preprocessing and ONNX
+    # pools in the import process. Restore the caller's setting on failure too.
+    cv = sys.modules.get("cv2")
+    previous = cv.getNumThreads() if cv is not None else 1
+    try:
+        if previous > 1:
+            cv.setNumThreads(1)
+        pages: list[str] = []
+        for page_no, page in enumerate(doc, 1):
+            try:
+                value = _checkpoint("rapidocr", page_no)
+                if value is None:
+                    value = _rapidocr_page_text(engine, page)
+                    _scan_page("rapidocr", page_no, value)
+                pages.append(value)
+            except Exception as exc:
+                raise RuntimeError(
+                    f"RapidOCR 第 {page_no} 页识别失败：{_brief_reason(exc)}"
+                ) from exc
+        return pages
+    finally:
+        if previous > 1:
+            cv.setNumThreads(previous)
 
 
 def _tesseract_language(exe: str) -> str:
@@ -633,6 +668,10 @@ def _ocr_tesseract_pdf(doc) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="readkit-tess-") as tmp:
         tmpdir = Path(tmp)
         for page_no, page in enumerate(doc, 1):
+            saved = _checkpoint("tesseract", page_no)
+            if saved is not None:
+                pages.append(saved)
+                continue
             img = tmpdir / f"page-{page_no:04d}.png"
             try:
                 page.get_pixmap(dpi=OCR_DPI["tesseract"]).save(str(img))
@@ -671,6 +710,7 @@ def _ocr_tesseract_pdf(doc) -> list[str]:
                     f"（退出码 {proc.returncode}）：{detail or '无错误输出'}"
                 )
             pages.append(proc.stdout or "")
+            _scan_page("tesseract", page_no, pages[-1])
     return pages
 
 
@@ -721,6 +761,10 @@ def _ocr_vision_pdf(doc) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="readkit-vision-") as tmp:
         tmpdir = Path(tmp)
         for page_no, page in enumerate(doc, 1):
+            saved = _checkpoint("vision", page_no)
+            if saved is not None:
+                pages.append(saved)
+                continue
             img = tmpdir / f"page-{page_no:04d}.png"
             try:
                 page.get_pixmap(dpi=OCR_DPI["vision"]).save(str(img))
@@ -761,6 +805,7 @@ def _ocr_vision_pdf(doc) -> list[str]:
                     if candidates:
                         lines.append(str(candidates[0].string()))
                 pages.append("\n".join(lines))
+                _scan_page("vision", page_no, pages[-1])
             except Exception as exc:
                 raise RuntimeError(
                     f"macOS Vision 第 {page_no} 页识别失败：{_brief_reason(exc)}"
@@ -790,6 +835,7 @@ def _ocr_pdf(doc) -> tuple[list[str] | None, dict]:
     for engine in engines:
         runner = runners[engine]
         try:
+            _scan_status(engine)
             raw_pages = runner(doc)
         except Exception as exc:
             errors.append(f"{engine} OCR 不可用：{_brief_reason(exc)}")
@@ -813,10 +859,98 @@ def _ocr_pdf(doc) -> tuple[list[str] | None, dict]:
     return None, {"ocr_error": "；".join(errors) or "没有可用的 OCR 引擎"}
 
 
+# Private to the panel ingest subprocess. Only atomically completed pages
+# are reusable after a timeout or a host restart.
+_scan = None
+
+
+def _scan_write(name, value):
+    if _scan is None:
+        return
+    tmp = _scan / (name + ".part")
+    tmp.unlink(missing_ok=True)
+    with tmp.open("x", encoding="utf8") as stream:
+        json.dump(value, stream, ensure_ascii=False)
+    tmp.replace(_scan / name)
+
+
+def _scan_status(stage, done=0):
+    if _scan is not None:
+        _scan_write("progress.json", dict(stage=stage, done=done, total=_scan_total, pid=os.getpid()))
+
+
+def _checkpoint(engine, number):
+    if _scan is None:
+        return None
+    saved = _scan / f"{engine}-{number}.json"
+    if saved.is_symlink():
+        raise ValueError("Invalid checkpoint")
+    try:
+        text = json.loads(saved.read_text("utf8"))
+    except (FileNotFoundError, ValueError):
+        return None
+    if isinstance(text, str):
+        _scan_status(engine, number)
+        return text
+    return None
+
+
+def _scan_page(engine, number, text):
+    if _scan is not None:
+        _scan_write(f"{engine}-{number}.json", text)
+        _scan_status(engine, number)
+
+
+def _preview(page):
+    import pymupdf
+    zoom = min(5, 1600 / max(page.rect.width, page.rect.height, 1))
+    return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).tobytes("png")
+
+
+def _queued_preview(folder: Path, pages: int) -> bool:
+    # The panel writes first.png atomically before the queue record.
+    image = folder / "first.png"
+    marker = folder / "queued.json"
+    if not marker.is_file() or marker.is_symlink() or image.is_symlink():
+        return False
+    try:
+        info = json.loads(marker.read_text("utf8"))
+        if (not isinstance(info, dict) or info.get("total") != pages
+                or not image.is_file() or info.get("imageBytes") != image.stat().st_size):
+            return False
+        with image.open("rb") as stream:
+            return stream.read(8) == b"\x89PNG\r\n\x1a\n"
+    except (OSError, ValueError):
+        return False
+
+
 def extract_pdf(path: Path) -> tuple[str, dict]:
     import pymupdf
 
-    doc = pymupdf.open(path)
+    with pymupdf.open(path) as doc:
+        if _scan is not None:
+            global _scan_total
+            _scan_total = len(doc)
+            if not _scan_total or doc.needs_pass:
+                raise ValueError("无法预览空白或加密 PDF")
+            if not _queued_preview(_scan, _scan_total):
+                tmp = _scan / "first.part"
+                tmp.unlink(missing_ok=True)
+                with tmp.open("xb") as stream:
+                    stream.write(_preview(doc[0]))
+                tmp.replace(_scan / "first.png")
+                pymupdf.TOOLS.store_shrink(100)
+            _scan_status("extract")
+            # Only discard the legacy copy after the new image is available.
+            for name in ("queued.json", "queued.png"):
+                try:
+                    (_scan / name).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return _extract_pdf(doc, pymupdf.TEXTFLAGS_TEXT)
+
+
+def _extract_pdf(doc, flags: int) -> tuple[str, dict]:
     try:
         outline = doc.get_toc() or []
     except Exception:
@@ -830,18 +964,22 @@ def extract_pdf(path: Path) -> tuple[str, dict]:
     font_lines: list[tuple[int, str, float]] = []
     pages, empty, two_column = [], 0, 0
     for page_no, page in enumerate(doc, 1):
-        blocks = _pdf_blocks(page)
+        # Reuse one text-only display extraction for layout, body and headings.
+        # The default dict mode would also copy embedded image bytes.
+        layer = page.get_textpage(flags=flags)
+        blocks = _pdf_blocks(layer)
         text_blocks = [b for b in blocks if not b["image"] and b["text"]]
         if _is_two_column(text_blocks, page.rect.width):
             t = _two_column_page_text(blocks, page.rect.width)
             two_column += 1
         else:
-            t = page.get_text("text")
+            t = layer.extractText()
         if len(t.strip()) < 20:
             empty += 1
         pages.append(t)
         if detect_headings:
-            font_lines.extend(_pdf_text_lines(page, page_no))
+            font_lines.extend(_pdf_text_lines(layer, page_no))
+        del layer
     total = len(pages)
     chars = sum(len(p) for p in pages)
     info = {
@@ -887,13 +1025,13 @@ def extract_pdf(path: Path) -> tuple[str, dict]:
 
 def _html_to_text(soup) -> str:
     """把 HTML 转成"每个块元素一段"的纯文本，先抹平源码里的换行。"""
-    for s in soup.find_all(string=True):
-        s.replace_with(re.sub(r"\s+", " ", s))
-    body = soup.body or soup
-    txt = body.get_text("\n")
-    txt = re.sub(r"[ \t]+", " ", txt)
-    lines = [ln.strip() for ln in txt.split("\n") if ln.strip()]
-    return "\n\n".join(lines)
+    from bs4.element import Comment, Declaration, Doctype, ProcessingInstruction
+
+    # Keep ruby annotations, but never convert comments into visible text.
+    hidden = (Comment, Declaration, Doctype, ProcessingInstruction)
+    lines = (re.sub(r"\s+", " ", text).strip() for text in (soup.body or soup).find_all(string=True)
+             if not isinstance(text, hidden))
+    return "\n\n".join(filter(None, lines))
 
 
 def extract_epub(path: Path) -> tuple[str, dict]:
@@ -914,11 +1052,10 @@ def extract_epub(path: Path) -> tuple[str, dict]:
         }
         spine = [r.get("idref") for r in opf.find_all("itemref")] or list(manifest)
 
-        parts, skipped = [], 0
+        parts, short = [], []
         for idref in spine:
             href, mtype = manifest.get(idref, (None, ""))
             if not href or "html" not in mtype:
-                skipped += 1
                 continue
             full = (base + href).replace("//", "/")
             try:
@@ -937,14 +1074,11 @@ def extract_epub(path: Path) -> tuple[str, dict]:
             txt = _html_to_text(soup)
             if title:
                 txt = "\n".join(ln for ln in txt.split("\n") if ln.strip() != title)
-            if len(txt) < 120:
-                skipped += 1
-                continue
-            if title and not txt.startswith(title):
-                parts.append(f"# {title}\n\n{txt}")
-            else:
-                parts.append(txt)
+            if txt.strip():
+                page = f"# {title}\n\n{txt}" if title and not txt.startswith(title) else txt
+                (parts if len(txt) >= 120 else short).append(page)
 
+    parts = parts or short
     return "\n\n".join(parts), {"extractor": "epub-spine", "spine_items": len(spine), "kept": len(parts)}
 
 
@@ -955,6 +1089,16 @@ def extract_docx(path: Path) -> tuple[str, dict]:
     from docx.text.paragraph import Paragraph
 
     d = docx.Document(str(path))
+    # Expose visible runs and paragraphs inside content controls in memory.
+    from docx.oxml.ns import qn
+    contexts = {qn("w:" + tag) for tag in ("body", "p", "tc", "sdtContent")}
+    for control in reversed(d.element.xpath(".//w:sdt")):
+        parent = control.getparent()
+        content = control.find(qn("w:sdtContent"))
+        if content is not None and parent.tag in contexts:
+            for child in list(content):
+                control.addprevious(child)
+            parent.remove(control)
     blocks: list[str] = []
     heads = 0
 
@@ -1007,12 +1151,11 @@ def extract_docx(path: Path) -> tuple[str, dict]:
 
     # 兜底：文本框 / 艺术字 / SmartArt 不在上面的 API 里，直接扫 XML
     if len(text) < 500:
-        import html as html_mod
-
         alt = []
-        for para in re.findall(r"<w:p[ >].*?</w:p>", d.element.xml, re.S):
-            frag = "".join(re.findall(r"<w:t[^>]*>(.*?)</w:t>", para, re.S))
-            frag = html_mod.unescape(frag).strip()
+        # Read text nodes only. Serialised XML can confuse w:tabs and w:tc
+        # with w:t. Count nested text-box paragraphs only once.
+        for para in d.element.xpath(".//w:p[not(ancestor::w:p)]"):
+            frag = "".join(node.text or "" for node in para.iter(qn("w:t"))).strip()
             if frag:
                 alt.append(frag)
         if len("\n".join(alt)) > len(text):
@@ -1113,6 +1256,13 @@ def cmd_render(args):
     path = Path(args.file).expanduser()
     if not path.exists():
         sys.exit(f"文件不存在：{path}")
+    if getattr(args, "preview", False):
+        import pymupdf
+        with pymupdf.open(path) as doc:
+            with (Path(args.out) / "page.png").open("xb") as output:
+                output.write(_preview(doc[int(args.pages)-1]))
+            print(len(doc))
+        return
     made = render_pdf(path, pages=args.pages, long_side=args.long_side, out=args.out)
     if not made:
         sys.exit("没有渲染出任何页，检查 --pages")
@@ -1401,6 +1551,58 @@ def polish_titles(chapters: list[tuple[str, str]]) -> list[tuple[str, str]]:
 # ---------------------------------------------------------------- 子命令
 
 def cmd_ingest(args):
+    global _scan
+    if not getattr(args, "progressive", False):
+        return _ingest(args)
+    folder = Path(args.file).parent
+    if (folder.parent != Path(args.out) / ".readkit" / "imports"
+            or not re.fullmatch(r"job-[A-Za-z0-9_-]{6}", folder.name) or folder.is_symlink()):
+        raise ValueError("Invalid job")
+    ticket = json.loads((folder / "scan.json").read_text("utf8"))
+    if ticket.get("id") != folder.name or ticket.get("name") != Path(args.file).name:
+        raise ValueError("Invalid ticket")
+    # A process may briefly outlive DSH. An OS lock dies with its owner.
+    with (folder / "worker.lock").open("a+b") as lock:
+        lock.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        source = Path(args.file)
+        fingerprint = folder / "source.sha256"
+        with source.open("rb") as data:
+            hasher = hashlib.sha256()
+            while block := data.read(256 * 1024):
+                hasher.update(block)
+            digest = hasher.hexdigest()
+        if fingerprint.exists():
+            if fingerprint.read_text("ascii") != digest:
+                raise ValueError("PDF 已更改，请重新上传")
+        else:
+            tmp = folder / "source.part"
+            tmp.unlink(missing_ok=True)
+            with tmp.open("x", encoding="ascii") as stream:
+                stream.write(digest)
+            tmp.replace(fingerprint)
+        _scan = folder
+        try:
+            receipt = folder / "publish.json"
+            if receipt.is_file():
+                name = json.loads(receipt.read_text("utf8"))
+                if Path(name).name != name or name in (".", ".."):
+                    raise ValueError("Invalid receipt")
+                meta = Path(args.out) / name / "00_meta.json"
+                if meta.exists() and json.loads(meta.read_text("utf8")).get("source") == args.file:
+                    print("READKIT_ID=" + json.dumps(name))
+                    return
+            return _ingest(args)
+        finally:
+            _scan = None
+
+
+def _ingest(args):
     src = Path(args.file).expanduser()
     if not src.exists():
         sys.exit(f"文件不存在：{src}")
@@ -1496,6 +1698,7 @@ def cmd_ingest(args):
                 try:
                     # Concurrent winners publish non-empty directories. A rename
                     # cannot replace one, even if both writers saw a free name.
+                    _scan_write("publish.json", name)
                     pending.rename(out)
                     break
                 except OSError:
@@ -1780,7 +1983,11 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def sha256_path(path: Path) -> str:
-    return sha256_bytes(path.read_bytes())
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(256 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def iso_now() -> str:
@@ -1836,6 +2043,7 @@ def translation_manifest_path(book: Path) -> Path:
 
 def load_translation_manifest(book: Path, strict: bool = True) -> dict:
     path = translation_manifest_path(book)
+    recover_publication(path.parent)
     empty = {"targetLang": "zh", "chapters": {}}
     if not path.exists():
         return empty
@@ -1857,11 +2065,140 @@ def load_translation_manifest(book: Path, strict: bool = True) -> dict:
     return data
 
 
+def json_bytes(data: dict) -> bytes:
+    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def _rename_publication(source: Path, target: Path) -> None:
+    """Briefly tolerate open Windows handles. Never replace a competing journal."""
+    for delay in (0.01, 0.02, 0.04, 0.08, 0.16, None):
+        try:
+            source.rename(target)
+            return
+        except OSError as exc:
+            if (delay is None or getattr(exc, "winerror", None) not in (5, 32, 33)
+                    or os.path.lexists(target)):
+                raise
+            time.sleep(delay)
+
+
+def recover_publication(directory: Path) -> None:
+    """A pending manifest still in the job means no commit took place."""
+    job = directory / ".publish-v1"
+    if not os.path.lexists(job):
+        return
+    _check_copy_path(job)
+    plan = job / "plan.json"
+    _check_copy_path(plan)
+    records = json.loads(plan.read_text("utf-8"))
+    if not isinstance(records, list) or not 1 <= len(records) <= 2:
+        sys.exit("发布恢复记录无效")
+    marker = job / "manifest.json"
+    _check_copy_path(marker)
+    name, previous, published = json.loads(marker.read_text("utf-8"))
+    if name not in ("00_translation.json", "meta.json", "manifest.json"):
+        sys.exit("发布清单名称无效")
+    manifest = directory / name
+    actual = None
+    if os.path.lexists(manifest):
+        _check_copy_path(manifest)
+        actual = sha256_path(manifest)
+    commit = job / "commit"
+    pending = os.path.lexists(commit)
+    for entry in job.iterdir():
+        _check_copy_path(entry)
+        if len(records) == 1 and entry.name in ("old1", "new1"):
+            sys.exit("发布恢复记录无效")
+        if not entry.is_file() or not re.fullmatch(r"(?:plan\.json|manifest\.json|commit|(?:old|new)[01])", entry.name):
+            sys.exit("发布恢复记录无效")
+    if actual != (previous if pending else published) or (pending and sha256_path(commit) != published):
+        sys.exit("发布清单已变化，请保留恢复目录")
+    restore, seen = [], set()
+    for i, record in enumerate(records):
+        if not isinstance(record, list) or len(record) != 3:
+            sys.exit("发布恢复记录无效")
+        name, before, after = record
+        if any(not isinstance(h, str) or not re.fullmatch("[a-f0-9]{64}", h)
+               for h in ([after] if before is None else [before, after])):
+            sys.exit("发布恢复记录无效")
+        if (not isinstance(name, str) or re.search(r"[\\/:\x00]", name) or name.lower() in seen
+                or not (name.endswith(".md") or name == "index.html")):
+            sys.exit("发布恢复路径无效")
+        seen.add(name.lower())
+        target = directory / name
+        current = None
+        if os.path.lexists(target):
+            _check_copy_path(target)
+            current = sha256_path(target)
+        if pending and current == before:
+            continue
+        if current != after or current is None:
+            sys.exit(f"发布恢复冲突，请保留现场：{target}")
+        if pending:
+            old = job / f"old{i}" if before is not None else None
+            if old is not None and (not old.is_file() or sha256_path(old) != before):
+                sys.exit("发布恢复副本损坏")
+            restore.append((old, target))
+    for old, target in restore:
+        if old is None:
+            target.unlink()
+        else:
+            os.replace(old, target)
+    # Detach before deleting. A second exit during cleanup cannot reverse a commit.
+    with tempfile.TemporaryDirectory(dir=directory, prefix=".publishing-") as temp:
+        _rename_publication(job, Path(temp) / "finished")
+
+
+def publish_files(files: dict[Path, bytes]) -> None:
+    """Prepare all siblings before exposing the journal. Publish the manifest last."""
+    directory = next(iter(files)).parent
+    directory.mkdir(parents=True, exist_ok=True)
+    recover_publication(directory)
+    targets = list(files)
+    if len(targets) > 3 or any(p.parent != directory or p.is_symlink() for p in targets):
+        raise ValueError("发布路径无效")
+    with tempfile.TemporaryDirectory(dir=directory, prefix=".publishing-") as temp:
+        staged = Path(temp)
+        (staged / "commit").write_bytes(files[targets[-1]])
+        if len(targets) == 1:
+            os.replace(staged / "commit", targets[0])
+            return
+        manifest = targets[-1]
+        if manifest.name not in ("00_translation.json", "meta.json", "manifest.json"):
+            raise ValueError("发布清单名称无效")
+        (staged / "manifest.json").write_bytes(json_bytes([
+            manifest.name, sha256_path(manifest) if manifest.exists() else None,
+            sha256_bytes(files[manifest]),
+        ]))
+        records = []
+        for i, target in enumerate(targets[:-1]):
+            if not (target.name.endswith(".md") or target.name == "index.html"):
+                raise ValueError("发布路径无效")
+            before = None
+            if target.exists():
+                old = staged / f"old{i}"
+                shutil.copyfile(target, old)
+                before = sha256_path(old)
+            (staged / f"new{i}").write_bytes(files[target])
+            records.append([target.name, before, sha256_bytes(files[target])])
+        (staged / "plan.json").write_bytes(json_bytes(records))
+        job = directory / ".publish-v1"
+        _rename_publication(staged, job)
+        try:
+            for i, target in enumerate(targets[:-1]):
+                os.replace(job / f"new{i}", target)
+            os.replace(job / "commit", targets[-1])
+        except OSError:
+            recover_publication(directory)
+            raise
+        try:
+            _rename_publication(job, staged)
+        except OSError:
+            pass  # Already committed. A later access can retry cleanup.
+
+
 def write_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    publish_files({path: json_bytes(data)})
 
 
 def emit_json(data: dict) -> None:
@@ -1972,7 +2309,8 @@ def cmd_translate(args):
             }
         chapters[str(no)] = record
         manifest["targetLang"] = "zh"
-        write_json(manifest_file, manifest)
+        if record.get("status") != "ready":
+            write_json(manifest_file, manifest)
         glossary_text = ""
         if glossary_file.exists():
             try:
@@ -1989,6 +2327,7 @@ def cmd_translate(args):
             "sourceChars": len(source_text),
             "sourceHash": source_hash,
             "targetLang": "zh",
+            "targetVersion": sha256_path(target_file) if target_file.is_file() else "missing",
             "targetFile": str(target_file),
             "manifest": str(manifest_file),
             "glossary": str(glossary_file),
@@ -2050,13 +2389,19 @@ def cmd_translate(args):
             "translatedAt": iso_now(),
         }
         # 所有校验都在上面完成；校验失败时不会动已有 ready 译文或记录。
-        target_file.parent.mkdir(parents=True, exist_ok=True)
-        target_file.write_bytes(translation_bytes)
-        if glossary_bytes is not None:
-            glossary_file.write_bytes(glossary_bytes)
+        expected = getattr(args, "expect_source_hash", None)
+        if expected and (source_hash != expected or sha256_path(source_file) != expected):
+            sys.exit("翻译期间原文已变化，请刷新后重试")
+        version = getattr(args, "expect_target_version", None)
+        if version and version != (sha256_path(target_file) if target_file.is_file() else "missing"):
+            sys.exit("翻译期间译文已变化，请刷新后重试")
         chapters[str(no)] = record
         manifest["targetLang"] = "zh"
-        write_json(manifest_file, manifest)
+        files = {target_file: translation_bytes}
+        if glossary_bytes is not None:
+            files[glossary_file] = glossary_bytes
+        files[manifest_file] = json_bytes(manifest)
+        publish_files(files)
         emit_json({
             "ok": True,
             "chapter": no,
@@ -2082,6 +2427,7 @@ def illustration_meta(book: Path, edition: str) -> tuple:
         edition_dir.relative_to(root)
     except ValueError:
         sys.exit(f"非法版本号：{edition}")
+    recover_publication(edition_dir)
     meta_path = edition_dir / "meta.json"
     if not meta_path.is_file():
         sys.exit(f"插图本版本不存在：{edition}")
@@ -2128,6 +2474,8 @@ def cmd_illustrate(args):
             for entry in root.iterdir():
                 if not entry.is_dir():
                     continue
+                if EDITION_NAME.fullmatch(entry.name) and not entry.is_symlink():
+                    recover_publication(entry)
                 meta_file = entry / "meta.json"
                 if not meta_file.is_file():
                     continue
@@ -2318,8 +2666,10 @@ def cmd_illustrate(args):
             "sourceHash": source_hash,
         })
         # 校验全部通过后才落盘，失败不会把已有 ready 版本改坏。
-        (edition_dir / "index.html").write_bytes(html_bytes)
-        write_json(meta_file, updated)
+        if ((data.get("chapterHash") and chapter_hash != data["chapterHash"])
+                or (data.get("sourceHash") and source_hash != data["sourceHash"])):
+            sys.exit("插图生成期间原文或译文已变化，请重新生成")
+        publish_files({edition_dir / "index.html": html_bytes, meta_file: json_bytes(updated)})
         emit_json({
             "ok": True,
             "book": book.name,
@@ -2335,12 +2685,21 @@ def cmd_illustrate(args):
     sys.exit(f"未知 illustrate 操作：{action}")
 
 
+def _check_copy_path(path: Path) -> None:
+    # Path.is_junction only exists on Python 3.12+. Reject directory junctions
+    # before resolving the source, including on Python 3.10 and 3.11.
+    import stat
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or (os.name == "nt" and
+            info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT):
+        sys.exit(f"请先移出链接目录或文件：{path}")
+
+
 def library_snapshot(root: Path) -> dict:
     """Inventory regular files and empty directories without following links."""
     # Windows TEMP may use an 8.3 alias. Walk from the canonical parent so
     # ordinary descendants don't look like links when resolve expands it.
-    if root.is_symlink():
-        sys.exit(f"请先移出链接目录或文件：{root}")
+    _check_copy_path(root)
     root = root.resolve(strict=True)
     entries = {}
     for directory, dirs, files in os.walk(root, onerror=lambda error: sys.exit(str(error))):
@@ -2357,7 +2716,9 @@ def library_snapshot(root: Path) -> dict:
 def cmd_copy_library(args):
     """Offline directory backup/restore. Never merge into an existing library."""
     restore = args.cmd == "restore"
-    src = Path(args.source).expanduser().resolve(strict=True)
+    src = Path(args.source).expanduser()
+    _check_copy_path(src)
+    src = src.resolve(strict=True)
     dest = Path(args.destination).expanduser().absolute()
     if os.path.lexists(dest) or dest.resolve().is_relative_to(src):
         sys.exit("目标必须是源目录之外的新目录，请勿覆盖现有书库或备份")
@@ -2365,8 +2726,14 @@ def cmd_copy_library(args):
     if not source.is_dir() or source.is_symlink():
         sys.exit("书库目录不存在或为链接")
     if restore:
-        manifest = json.loads((src / "manifest.json").read_text(encoding="utf-8"))
-        if manifest.get("format") != "readkit-backup-v1":
+        manifest_path = src / "manifest.json"
+        _check_copy_path(manifest_path)
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except ValueError:
+            sys.exit("备份清单损坏")
+        if (not isinstance(manifest, dict) or manifest.get("format") != "readkit-backup-v1"
+                or not isinstance(manifest.get("entries"), dict)):
             sys.exit("不支持的备份格式")
         expected = manifest["entries"]
         if library_snapshot(source) != expected:
@@ -2392,6 +2759,54 @@ def cmd_copy_library(args):
     print(f"{args.cmd} OK: {dest}")
 
 
+def edition_command(args):
+    """Serialize with Node across processes. Only remove a positively dead owner."""
+    book = Path(args.book).expanduser().resolve()
+    lock = book / ".edition-write-v1"
+    token = str(os.getpid()) + "-" + os.urandom(12).hex()
+    if os.path.lexists(lock):
+        _check_copy_path(lock)
+        names = list(lock.iterdir())
+        if names:
+            owner = names[0]
+            if len(names) != 1 or not re.fullmatch(r"[1-9][0-9]{0,9}-[a-f0-9]{24}", owner.name):
+                sys.exit("书库写锁无效，请保留现场")
+            pid = int(owner.name.split("-")[0])
+            if pid > 2147483647:
+                sys.exit("书库写锁无效，请保留现场")
+            if os.name == "nt":
+                import ctypes
+                kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+                kernel.OpenProcess.restype = ctypes.c_void_p
+                handle = kernel.OpenProcess(0x100000, False, pid)
+                dead = not handle and ctypes.get_last_error() == 87
+                if handle:
+                    kernel.CloseHandle(ctypes.c_void_p(handle))
+            else:
+                dead = False
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    dead = True
+            if not dead:
+                sys.exit("其他进程正在写入此书，请稍后重试")
+            owner.unlink()
+        lock.rmdir()
+    tmp = Path(tempfile.mkdtemp(dir=book, prefix=".publishing-"))
+    try:
+        (tmp / token).touch(exist_ok=False)
+        os.rename(tmp, lock)
+        try:
+            args.func(args)
+        finally:
+            # Detach the occupied lock before cleaning up its private contents.
+            os.rename(lock, tmp)
+    finally:
+        if tmp.is_dir():
+            (tmp / token).unlink(missing_ok=True)
+            tmp.rmdir()
+
+
 def main():
     p = argparse.ArgumentParser(prog="readkit", description="多格式书籍提取 / 切章 / 检索")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -2405,6 +2820,7 @@ def main():
     a = sub.add_parser("ingest", help="提取并切章")
     a.add_argument("file")
     a.add_argument("--out", default="library")
+    a.add_argument("--progressive", action="store_true", help=argparse.SUPPRESS)
     a.add_argument("--report-id", action="store_true", help="输出已发布书籍的 JSON 标识")
     a.add_argument("--min-chars", type=int, default=800)
     a.add_argument("--max-chars", type=int, default=60_000)
@@ -2445,6 +2861,7 @@ def main():
     s.add_argument("--pages", default="", help="如 1-14 或 2,5,9，默认全部")
     s.add_argument("--long-side", type=int, default=2400, help="长边像素数，默认 2400")
     s.add_argument("--out", default="", help="输出目录")
+    s.add_argument("--preview", action="store_true", help=argparse.SUPPRESS)
     s.set_defaults(func=cmd_render)
 
     s = sub.add_parser("translate", help="译文：init / publish / list")
@@ -2459,6 +2876,8 @@ def main():
     t.add_argument("book")
     t.add_argument("chapter", help="章节号或标题片段")
     t.add_argument("--file", required=True, help="译文 Markdown 绝对路径")
+    t.add_argument("--expect-source-hash", help="仅当原文版本匹配时发布")
+    t.add_argument("--expect-target-version", help="仅当目标译文版本匹配时发布")
     t.add_argument("--glossary-file", default="", help="可选：术语表 Markdown 绝对路径")
     t.set_defaults(func=cmd_translate)
 
@@ -2490,7 +2909,10 @@ def main():
     t.set_defaults(func=cmd_illustrate)
 
     args = p.parse_args()
-    args.func(args)
+    if args.func in (cmd_translate, cmd_illustrate) or (args.func == cmd_show and args.lang):
+        edition_command(args)
+    else:
+        args.func(args)
 
 
 if __name__ == "__main__":
