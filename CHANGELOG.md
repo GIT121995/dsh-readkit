@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1 · Reader fixes after rc.1 · Unreleased
+
+- **Immersive reading.** The reader keeps the top paragraph and the position within it when the sidebar expands or contracts, including when you leave with Escape. Longer and shorter lines can put a different word at the top.
+- **Chapter headings.** In the original view, a standalone Markdown title can replace a generated part number. The chapter heading appears once, and section headings are styled separately. Search and bookmarks still use the original text.
+
+- **沉浸阅读**　进入沉浸、点击退出或按 Esc 返回侧栏时，按段落和段内进度恢复。换行变化后，首行文字可能略有不同。
+- **章节标题**　原文阅读页优先用独立的 Markdown 一级标题替代自动生成的部分编号，去掉重复标题，分开排版小标题和正文。搜索与书签仍使用原文位置。
+
 ## 0.7.1-rc.1 · Reading position and recovery · Unreleased
 
 This local release candidate updates the reader without changing the library format, DSH integration or runtime dependencies. It has not been published to npm or GitHub.

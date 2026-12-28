@@ -300,6 +300,8 @@ const CSS_TEXT = `
 .rk-prose{font-family:var(--rk-serif);font-size:calc(var(--rk-prose-base,18px) * var(--rk-font-scale,1));line-height:1.95;letter-spacing:.012em;color:var(--rk-paper-ink);min-width:0;overflow-wrap:break-word}
 .rk-prose p{margin:0 0 var(--rk-para-gap,1.05em);text-align:justify;text-justify:inter-ideograph;overflow-wrap:break-word}
 .rk-prose p:last-child{margin-bottom:0}
+.rk-prose .rk-section-heading{margin:1.35em 0 .5em;font:700 1.16em/1.45 var(--rk-serif);text-align:start;text-wrap:balance;overflow-wrap:anywhere}
+.rk-prose .rk-section-heading:not(p ~ .rk-section-heading){margin-top:0}
 .rk-prose mark,[data-readkit-hit]{background:var(--rk-hit-bg);color:inherit;border-radius:2px;padding:0 1px}
 .rk-zh-only{min-width:0}
 .rk-zh-title{margin:0 0 .6em;font-size:1.18em;line-height:1.4;font-weight:700;letter-spacing:.03em;text-align:left;font-family:var(--rk-serif);color:var(--rk-paper-ink)}

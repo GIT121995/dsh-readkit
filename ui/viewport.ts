@@ -64,15 +64,34 @@ function restoreReadingPosition(el: HTMLElement, saved: SavedPosition | undefine
 function trackViewport(el: HTMLElement, mode: string, record: (p: ReadingPosition) => void) {
   let frame: number | undefined
   let restoredTop: number | undefined
+  let anchor: ReadingPosition | undefined
+  let width = el.clientWidth
+  // DSH can resize the sidebar after the immersive state has changed.
+  // Keep the same paragraph across intermediate widths and clamping.
+  const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+    if (!el.clientWidth || el.clientWidth === width) return
+    width = el.clientWidth
+    if (!anchor) return
+    restoreReadingPosition(el, anchor, mode, false)
+    restoredTop = el.scrollTop
+  })
+  resize?.observe(el)
   // A shorter view may clamp the anchor to the end. Don't replace it
   // with that synthetic scroll position until the reader actually moves.
-  function restored() { restoredTop = el.scrollTop }
+  function restored() {
+    restoredTop = el.scrollTop
+    anchor = readingPosition(el, mode)
+  }
   function measure() {
     frame = undefined
+    if (resize && width !== el.clientWidth) return
     if (restoredTop !== undefined && restoredTop === el.scrollTop) return
     restoredTop = undefined
     const position = el.clientHeight > 0 && readingPosition(el, mode)
-    if (position) record(position)
+    if (position) {
+      anchor = position
+      record(position)
+    }
   }
   function flush(force = false) {
     if (frame === undefined && !force) return
@@ -82,7 +101,7 @@ function trackViewport(el: HTMLElement, mode: string, record: (p: ReadingPositio
   function queue() {
     if (frame === undefined) frame = window.requestAnimationFrame(measure)
   }
-  return { queue, flush, restored }
+  return { queue, flush, restored, disconnect: () => resize?.disconnect() }
 }
 
 // Track the active chapter, not the mounted book. Navigation flushes the old
@@ -90,7 +109,7 @@ function trackViewport(el: HTMLElement, mode: string, record: (p: ReadingPositio
 function useReaderViewport(scrollerRef: React.RefObject<HTMLElement>, aliveRef: React.RefObject<boolean>,
   history: PanelHistory, chapterKey: string, no: number, title: string, chapterReady: boolean,
   activeJump: ChapterJump | null, text: string, readingMode: ReadingMode, effectiveMode: ReadingMode,
-  studyResults: ChapterSession | undefined, aligned: boolean, translatedTitle: boolean) {
+  studyResults: ChapterSession | undefined, aligned: boolean, translatedTitle: boolean, immersive: boolean) {
   const pendingScroll = useRef(false)
   const appliedChapterRef = useRef<string | null>(null)
   const viewportRef = useRef<ReturnType<typeof trackViewport> | null>(null)
@@ -135,6 +154,7 @@ function useReaderViewport(scrollerRef: React.RefObject<HTMLElement>, aliveRef: 
     window.addEventListener('pagehide', flush)
     return () => {
       window.removeEventListener('pagehide', flush)
+      viewport.disconnect()
       viewportRef.current = null
       flush()
     }
@@ -179,7 +199,7 @@ function useReaderViewport(scrollerRef: React.RefObject<HTMLElement>, aliveRef: 
     if (!aliveRef.current) return
     const el = scrollerRef.current
     if (el && chapterReady) restore(el)
-  }, [readingMode, studyResults])
+  }, [readingMode, studyResults, immersive])
 
   function resetViewport() {
     pendingScroll.current = false

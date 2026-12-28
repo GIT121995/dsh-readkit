@@ -21,6 +21,7 @@ try {
     let added = false
     let durable = false
     let failSave = false
+    let markdown = ''
     page.on('pageerror', e => errors.push(e.message))
     await page.route('**/*', route => {
       const url = new URL(route.request().url())
@@ -63,6 +64,10 @@ try {
         search: { total: 1, results: [{ ...toc[1], offset: 15, length: 5, match: 'quiet' }] },
         learning: { llm: { available: true } },
         remove: { ok: true },
+      }
+      if (markdown) {
+        Object.assign(responses.chapter, { text: markdown, title: '第 1 部分' })
+        responses.search.results[0].offset = markdown.indexOf('quiet')
       }
       return route.fulfill({ json: responses[action] ?? {} })
     })
@@ -236,15 +241,38 @@ try {
     await click('retell-save')
     await sheet.locator('summary').nth(1).waitFor()
     await click('retell-close')
+    const align = async i => original.locator('p').nth(i).evaluate(p => {
+      p.scrollIntoView()
+      document.querySelector('[data-readkit-scroll]').scrollTop += p.getBoundingClientRect().height * .35
+    })
+    const checkAnchor = async i => {
+      await page.waitForTimeout(150)
+      const fraction = await original.locator('p').nth(i).evaluate(p => {
+        const rect = p.getBoundingClientRect()
+        return (document.querySelector('[data-readkit-scroll]').getBoundingClientRect().top - rect.top) / rect.height
+      })
+      assert.ok(Math.abs(fraction - .35) < .04, 'paragraph ' + i + ' moved to fraction ' + fraction)
+    }
+    await align(31)
     await click('immersive')
     await page.setViewportSize({ width: 1152, height: 800 })
+    await checkAnchor(31)
     await click('retell')
     await sheet.locator('summary').nth(1).waitFor()
     assert.equal(await input.inputValue(), versions[1].text)
     await page.keyboard.press('Escape')
     await page.locator('[data-readkit-immersive-state="on"]').waitFor()
+    await align(68)
     await click('immersive')
     await page.setViewportSize({ width: 380, height: 740 })
+    await checkAnchor(68)
+    await click('immersive')
+    await page.setViewportSize({ width: 960, height: 780 })
+    await checkAnchor(68)
+    await align(50)
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 380, height: 740 })
+    await checkAnchor(50)
     const modes = locate('modes')
     assert.equal(await modes.locator('button').count(), 6)
     assert.ok(await modes.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
@@ -410,6 +438,19 @@ try {
     await locate('save-warning').waitFor()
     assert.match(await locate('save-warning').innerText(), /其他窗口|Another window/)
     assert.deepEqual(disk.get('alpha'), newer)
+    assert.deepEqual(errors, [])
+    markdown = '# 第 1 部分\r\n\r\n# 山谷渡口\r\n\r\n## 小径\r\n\r\nA quiet valley.\r\n\r\nC# and #tags'
+    await page.reload()
+    await click('open-book="beta"')
+    await locate('search').fill('quiet')
+    await click('search-submit')
+    await click('result')
+    await original.waitFor()
+    assert.equal(await page.locator('.rk-opener-title').innerText(), '山谷渡口')
+    assert.equal(await original.locator('h2').innerText(), '小径')
+    assert.equal(await locate('hit').innerText(), 'quiet')
+    assert.doesNotMatch(await original.innerText(), /第 1 部分|山谷渡口|##/)
+    assert.match(await original.innerText(), /C# and #tags/)
     assert.deepEqual(errors, [])
     console.log(lang, 'resume, reflow, navigation, progress, preferences and deletion passed')
     await page.close()

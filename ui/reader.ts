@@ -94,7 +94,7 @@ function ReaderView({
     scrollerRef, aliveRef, history, chapterKey, no, title, chapterReady, activeJump, text,
     readingMode, effectiveMode, history.sessions.get(no),
     canParallel && !translation?.stale && sourceBlocks.length === translationBlocks.length,
-    Boolean(translatedTitle))
+    Boolean(translatedTitle), immersive)
   const study = useChapterStudy(t, id, no, history, effectiveMode, chapterReady, capturePosition, aliveRef, noRef)
   const translateJob = jobs?.translate && jobs.translate.key === chapterKey ? jobs.translate : null
   const illustrateJob = jobs?.illustrate && jobs.illustrate.key === chapterKey ? jobs.illustrate : null
@@ -149,7 +149,7 @@ function ReaderView({
   }, [data, readingMode, safeMode])
 
   useReaderKeys(no, retellOpen, closeRetell, askOpen, closeAsk, lookup, closeLookup,
-    immersive, onExitImmersive, prevChapter, nextChapter, onSwitchChapter)
+    immersive, () => { capturePosition(); onExitImmersive() }, prevChapter, nextChapter, onSwitchChapter)
 
   // ---------------------------------------------------------- 内容渲染
   const highlight = React.useMemo(() => activeJump && activeJump.length > 0 && text.length > 0 && effectiveMode === 'original'
@@ -160,6 +160,7 @@ function ReaderView({
       })()
     : null, [activeJump, text, effectiveMode])
 
+  const heading = React.useMemo(() => chapterHeading(text, title || bookTitle), [text, title, bookTitle])
   const opener = data && !data.error
     ? h('header', { className: 'rk-opener' },
         h('div', { className: 'rk-opener-meta' },
@@ -173,7 +174,7 @@ function ReaderView({
             : null,
           translationStatus ? h('span', null, translationStatus) : null,
         ),
-        h('h1', { className: 'rk-opener-title' }, title || bookTitle),
+        h('h1', { className: 'rk-opener-title' }, markedText(heading.title, heading.start, highlight)),
       )
     : null
 
@@ -212,7 +213,7 @@ function ReaderView({
     className: 'rk-prose',
     onDoubleClick: event => effectiveMode === 'original' && !askOpen && handleTextSelection(event, 'dblclick'),
     onMouseUp: event => effectiveMode === 'original' && !askOpen && handleTextSelection(event, 'mouseup'),
-  }, h(Paragraphs, { text, highlight }))
+  }, h(Paragraphs, { text, highlight, skip: heading.skip }))
 
   let contentNode = null
   if (!data) {
@@ -276,7 +277,7 @@ function ReaderView({
       'data-readkit-back': '',
     }),
     h('div', { className: 'rk-bar-context' },
-      h('span', { className: 'rk-bar-title', title: title || bookTitle }, title || bookTitle),
+      h('span', { className: 'rk-bar-title', title: heading.title }, heading.title),
       chapterPosition ? h('span', { className: 'rk-bar-meta' }, chapterPosition) : null,
     ),
     h('button', {
@@ -328,6 +329,7 @@ function ReaderView({
         : t('immersive.unavailable'),
       onClick: () => {
         if (!canImmersive) return
+        capturePosition()
         if (typeof onToggleImmersive === 'function') onToggleImmersive()
       },
     }, h(Icon, { name: immersive ? 'collapse' : 'expand' }),
