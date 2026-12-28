@@ -1,5 +1,7 @@
 # ReadKit 0.7.0 发布清单
 
+本页保留 0.7.0 正式版的历史验收记录。当前维护版请查阅 [0.7.1-rc.1 候选版验收与发布清单](docs/release-0.7.1-rc.1.zh.md)。
+
 **正式版范围**　包含书签和搜索跳转后手动切换阅读模式的修复。模型反馈仅供参考，核对范围限于章首片段，不提供全章理解评分。
 
 [版本说明](CHANGELOG.md) · [安装与常见问题](README.zh.md) · [英文说明](README.md) · [开发手册](DEVELOPMENT.zh.md) · [发布判据](ROADMAP.zh.md) · [评测方案](docs/benchmark.zh.md)

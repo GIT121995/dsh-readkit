@@ -436,6 +436,19 @@ test('editing only chapter text invalidates search and restores missing chapters
   assert.equal((await search('Alpha')).total, 2)
 })
 
+test('rapid equal-size chapter rewrites always return the latest text', async t => {
+  const { seed, book } = await fixture(t)
+  await seed()
+  const [file] = await readdir(path.join(book, 'chapters'))
+  for (let i = 0; i < 40; i++) {
+    const expected = 'revision ' + String(i).padStart(2, '0')
+    await writeFile(path.join(book, 'chapters', file), expected)
+    const rows = []
+    for await (const batch of searchBatches(book)) rows.push(...batch)
+    assert.equal(rows[0].text, expected)
+  }
+})
+
 test('search has a bounded LRU, preserves order and reloads oversized books', async t => {
   const { library, search } = await fixture(t)
   const chapterFile = id => path.join(library, id, 'chapters', '1.md')

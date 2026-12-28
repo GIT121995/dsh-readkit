@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.1-rc.1 · Reading position and recovery · Unreleased
+
+This local release candidate updates the reader without changing the library format, DSH integration or runtime dependencies. It has not been published to npm or GitHub.
+
+- **Local search.** Rapid, equal-size chapter edits could leave old results on Linux when both writes shared a timestamp. Search now rereads recently changed files.
+- **Continue reading.** Reopening the panel after a clock correction keeps the most recently read book first.
+- **Keep your place.** Switching between the original, parallel view and a current, aligned Chinese translation follows the paragraph. If the translation is too short to scroll that far, returning to the original restores the previous position until you scroll again. An empty study view no longer resets progress.
+- **Recover after an interruption.** Continuous scrolling now saves about every 1.5 seconds. The existing save about 250 ms after scrolling stops still applies. Background throttling or an abrupt exit can leave the last movements unsaved.
+- **Protect pending changes.** A stale window stops submitting after a conflict and preserves pending progress based on a newer library revision. Copy unsaved drafts before refreshing. Offline changes from separate windows are not merged.
+
+### Upgrade and rollback
+
+Finish imports and generation, close DSH and stop other writers. Back up the external library and verify a restore in a separate directory before testing. To roll back, save the candidate library separately, reinstall 0.7.0 and restore its pre-upgrade snapshot into a new directory. Later edits remain in the separate backup. No automatic merge is performed.
+
+### 中文更新说明 · 本地候选版，尚未发布
+
+本版沿用现有书库格式、DSH 接口及运行时依赖。适用于从 0.7.0 升级验证。
+
+- **本地搜索**　修复 Linux 上连续等长改写章节时，两次写入时间戳相同导致仍搜到旧内容的问题。
+- **继续阅读**　刷新面板后即使系统时间回拨，最近阅读仍指向最后打开的书。
+- **模式切换**　原文、对照和已对齐且未过期的中文译文之间按段落定位。短译文无法滚到同一位置时，返回原文仍保留原段落，主动滚动后才更新。未生成正文的学习页不再把进度重置到章首。
+- **意外退出**　连续滚动时约每 1.5 秒保存一次，停滚后仍在约 250 毫秒时保存。后台节流或突然退出仍可能丢失最后一次保存后的滚动。
+- **多窗口冲突**　旧窗口会保留基于较新书库版本的待写进度，冲突后停止提交。刷新旧窗口前请先复制未保存的草稿。不同窗口的离线更改不会自动合并。
+
+升级前先结束导入和生成，关闭 DSH 和其他写入程序，备份外部书库并在新目录验证恢复。回退时单独备份候选版期间的记录，装回 0.7.0，再将升级前的快照恢复到另一目录。新版期间的修改保留在独立备份里。
+
+[候选版验收与发布清单](docs/release-0.7.1-rc.1.zh.md) · [English guide](README.md) · [中文安装与恢复指南](README.zh.md)
+
 ## v0.7.0 · Retelling and progressive PDF import
 
 See the [release checklist](HANDOFF.zh.md) for validation scope and known limitations.

@@ -1,4 +1,5 @@
-"""Offline DSH package lifecycle. Pass a locally packed ReadKit tgz, optionally the DSH CLI path."""
+"""Offline DSH lifecycle with a local candidate and optional 0.7.0 release archive."""
+import argparse
 from contextlib import contextmanager
 from hashlib import sha256
 import json
@@ -19,7 +20,7 @@ def snapshot(folder):
             for f in folder.rglob("*")}
 
 
-def exercise(root, candidate, cli):
+def exercise(root, candidate, cli, previous_070=None):
     home = root / "home"
     web = home / "profiles/web"
     plugin = web / "node_modules/dsh-readkit"
@@ -80,15 +81,21 @@ def exercise(root, candidate, cli):
     print("first boot: empty bundled library, in-package warning, no pending imports", flush=True)
     install(None)
 
-    # The old package is reconstructed solely from the local release tag.
-    source = root / "old"
-    source.mkdir()
-    subprocess.run(["git", "archive", "-o", root / "old.tar", "v0.6.0"], check=True)
-    with tarfile.open(root / "old.tar") as archive:
-        archive.extractall(source, filter="data")
-    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
-    packed = command(npm, "pack", "--ignore-scripts", "--offline", "--json", cwd=source)
-    old = source / json.loads(packed)[0]["filename"]
+    if previous_070:
+        old = previous_070
+        with tarfile.open(old) as archive:
+            manifest = json.load(archive.extractfile("package/package.json"))
+            assert manifest["name"] == "dsh-readkit" and manifest["version"] == "0.7.0"
+        print("previous archive SHA-256", sha256(old.read_bytes()).hexdigest(), flush=True)
+    else:
+        source = root / "old"
+        source.mkdir()
+        subprocess.run(["git", "archive", "-o", root / "old.tar", "v0.6.0"], check=True)
+        with tarfile.open(root / "old.tar") as archive:
+            archive.extractall(source, filter="data")
+        npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+        packed = command(npm, "pack", "--ignore-scripts", "--offline", "--json", cwd=source)
+        old = source / json.loads(packed)[0]["filename"]
     install(old)
     original, pre, working, post, rollback = [root / name for name in
         ("原书库", "before", "upgraded library", "after", "rollback")]
@@ -100,19 +107,33 @@ def exercise(root, candidate, cli):
     (book / "notes/01.md").write_text("旧书笔记", encoding="utf8")
     state = dict(last=1, completed=[1], updated=100, mode="original", level="B2",
                  ratio=15, positions={"1": dict(ratio=.66, mode="original")})
+    if previous_070:
+        zh, art = root / "zh.md", root / "art.html"
+        zh.write_text("# 河流\n\n河流汇入大海。", encoding="utf8")
+        engine("translate", "publish", book, "1", "--file", zh)
+        edition = json.loads(engine("illustrate", "init", book, "1"))["edition"]
+        art.write_text("<html><body><figure>河流</figure></body></html>", encoding="utf8")
+        engine("illustrate", "publish", book, edition, "--file", art)
+        state["positions"]["1"].update(block=0, fraction=.66, gap=0)
+        versions = []
     with open_library(original) as api:
         item, = api("books")["books"]
         api("reading", dict(id="River", readingKey=item["readingKey"], base=0, state=state))
         api("bookmarks", dict(id="River", no=1, offset=9))
         card = api("learning?action=vocab", dict(en="river", zh="河流"))["item"]
         review = api("learning?action=review", dict(id=card["id"], grade=3))["item"]
+        if previous_070:
+            ref = dict(id="River", no=1, sourceHash=api("chapter?id=River&no=1")["sourceHash"])
+            for draft in ("第一稿", "第二稿"):
+                versions = api("retell", dict(ref, action="save", text=draft, base=len(versions)))["versions"]
+            assert [v["text"] for v in versions] == ["第一稿", "第二稿"]
     initial = snapshot(original)
     engine("backup", original, pre)
     assert snapshot(pre / "library") == initial
     install(candidate)
     engine("restore", pre, working)
     assert snapshot(working) == initial
-    print("upgrade from 0.6.0 verified", flush=True)
+    print("upgrade from", old.name, "verified", flush=True)
 
     def verify(api, revision):
         item, = api("books")["books"]
@@ -120,7 +141,19 @@ def exercise(root, candidate, cli):
         assert item["reading"]["positions"]["1"]["ratio"] == (.66 if revision == 100 else .83)
         assert api("bookmarks?id=River")["bookmarks"][0]["offset"] == 9
         assert api("learning?action=vocab")["items"][0] == review
-        assert "river" in api("chapter?id=River&no=1")["text"]
+        chapter = api("chapter?id=River&no=1")
+        assert "river" in chapter["text"]
+        if previous_070:
+            reading = item["reading"]
+            assert reading["completed"] == [1] and reading["level"] == "B2" and reading["ratio"] == 15
+            assert reading["mode"] == ("original" if revision == 100 else "annotate")
+            assert reading["positions"]["1"] == dict(mode="original", block=0, gap=0,
+                fraction=.66 if revision == 100 else .83, ratio=.66 if revision == 100 else .83)
+            assert chapter["translation"]["blocks"] == ["河流汇入大海。"]
+            assert chapter["translation"]["aligned"] and not chapter["translation"]["stale"]
+            entry, = api("illustrated?id=River")["editions"]
+            assert entry["edition"] == edition and not entry["stale"]
+            assert api("retell", dict(ref, action="list"))["versions"] == versions[:2 if revision == 100 else 3]
         return item
 
     # Read the original location before switching to the restored copy.
@@ -132,6 +165,12 @@ def exercise(root, candidate, cli):
     with open_library(working) as api:
         item = verify(api, 100)
         state.update(updated=200, positions={"1": dict(ratio=.83, mode="original")})
+        if previous_070:
+            state["mode"] = "annotate"
+            state["positions"]["1"].update(block=0, fraction=.83, gap=0)
+            result = api("retell", dict(ref, action="save", base=2, text="第三稿"))["versions"]
+            assert result[:2] == versions and len(result) == 3 and result[2]["text"] == "第三稿"
+            versions = result
         api("reading", dict(id="River", readingKey=item["readingKey"], base=100, state=state))
         verify(api, 200)
     upgraded = snapshot(working)
@@ -144,6 +183,13 @@ def exercise(root, candidate, cli):
     with open_library(working) as api:
         verify(api, 200)
     assert snapshot(working) == upgraded
+    restored = root / "restored after reinstall"
+    engine("restore", post, restored)
+    with open_library(restored) as api:
+        verify(api, 200)
+    assert snapshot(restored) == upgraded
+    if previous_070:
+        print("two original retellings and third revision, study preference, anchor, translation and illustration verified", flush=True)
     print("reinstall and newer progress verified", flush=True)
     install(old)
     engine("restore", pre, rollback)
@@ -158,7 +204,12 @@ def exercise(root, candidate, cli):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Verification requires assertions")
-    binary = Path(sys.argv[2]) if len(sys.argv) > 2 else (
-        Path(os.environ["APPDATA"]) / "npm/node_modules/@deepseek-ai/dsh/lib/bin.js")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("cli", type=Path, nargs="?")
+    parser.add_argument("--previous-070", type=Path)
+    args = parser.parse_args()
+    binary = args.cli or Path(os.environ["APPDATA"]) / "npm/node_modules/@deepseek-ai/dsh/lib/bin.js"
     with tempfile.TemporaryDirectory(prefix="rk-install-") as tmp:
-        exercise(Path(tmp).resolve(), Path(sys.argv[1]).resolve(), binary.resolve())
+        exercise(Path(tmp).resolve(), args.candidate.resolve(), binary.resolve(),
+                 args.previous_070.resolve() if args.previous_070 else None)

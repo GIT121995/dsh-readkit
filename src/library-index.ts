@@ -41,10 +41,16 @@ export class LimitedIndex<T> {
   }
 }
 
-async function stamp(file: string) {
+// Linux can assign identical nanosecond timestamps to same-size rewrites
+// within a kernel tick. Don't reuse a sample taken in that window, even
+// on a later lookup after the clock advances. Allow for a 100 Hz clock.
+let recentSample = 0
+async function stamp(file: string, chapter = false) {
+  const before = chapter ? Date.now() : 0
   const info = await stat(file, { bigint: true })
   if (!info.isFile()) throw new Error('Expected a regular file')
-  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
+  const version = [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
+  return chapter && Number(info.ctimeMs) >= before - 16 ? version + ':' + ++recentSample : version
 }
 
 type Identity = { readingKey: string, edition: string }
@@ -212,13 +218,14 @@ export async function chapterEntry(dir: string, no: number) {
 }
 
 async function load(file: string, old?: Payload) {
-  const version = await stamp(file)
+  const version = await stamp(file, true)
   if (old?.stamp === version) return old
   const key = file + '\0' + version
   const active = pending.get(key)
   if (active) return active
   const task = readBuffer(file).then(bytes => {
     const text = bytes.toString('utf8')
+    if (old?.text === text) return { stamp: version, text, lineStarts: old.lineStarts }
     const lineStarts = [0]
     for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) lineStarts.push(at + 1)
     return { stamp: version, text, lineStarts }
