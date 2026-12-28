@@ -92,7 +92,9 @@ function ReaderView({
   const effectiveMode = safeMode
   const { capturePosition, handleScroll, resetViewport } = useReaderViewport(
     scrollerRef, aliveRef, history, chapterKey, no, title, chapterReady, activeJump, text,
-    readingMode, effectiveMode, history.sessions.get(no))
+    readingMode, effectiveMode, history.sessions.get(no),
+    canParallel && !translation?.stale && sourceBlocks.length === translationBlocks.length,
+    Boolean(translatedTitle))
   const study = useChapterStudy(t, id, no, history, effectiveMode, chapterReady, capturePosition, aliveRef, noRef)
   const translateJob = jobs?.translate && jobs.translate.key === chapterKey ? jobs.translate : null
   const illustrateJob = jobs?.illustrate && jobs.illustrate.key === chapterKey ? jobs.illustrate : null
@@ -110,10 +112,10 @@ function ReaderView({
 
   function selectReadingMode(next: ReadingMode) {
     if (!available[next]) return
+    if (next !== safeMode) capturePosition()
     history.state.mode = next
     history.flush()
     if (next === safeMode) return
-    capturePosition()
     setReadingMode(next)
   }
 

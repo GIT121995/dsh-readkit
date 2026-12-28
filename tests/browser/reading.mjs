@@ -58,7 +58,8 @@ try {
       const responses = {
         books: { books: added ? [...rows, imported] : rows }, book, bookmarks: { bookmarks: [{ ...toc[1], offset: 12 }] }, illustrated: { editions: [] },
         chapter: { no, title: 'Section ' + no, text: blocks.join('\n\n'), blocks, language: 'en',
-          translation: no === 2 ? { aligned: true, blocks: blocks.map((_, i) => '译文' + i) } : null },
+          translation: no === 2 ? { aligned: true, title: lang === 'zh' ? '山谷' : '',
+            blocks: blocks.map((_, i) => '译文' + i) } : null },
         search: { total: 1, results: [{ ...toc[1], offset: 15, length: 5, match: 'quiet' }] },
         learning: { llm: { available: true } },
         remove: { ok: true },
@@ -267,6 +268,43 @@ try {
     const offset = await original.locator('p').nth(47).evaluate(p =>
       p.getBoundingClientRect().top - document.querySelector('[data-readkit-scroll]').getBoundingClientRect().top)
     assert.ok(Math.abs(offset - 3) < 8, 'anchor shifted by ' + (offset - 3))
+    // Aligned translations can be much shorter. A pixel offset would
+    // land on a different pair or at the end of the translated chapter.
+    const firstVisible = () => scroll.evaluate(node => {
+      const top = node.getBoundingClientRect().top
+      return Array.from(node.querySelector('.rk-prose').children)
+        .find(block => block.getBoundingClientRect().bottom > top)?.textContent
+    })
+    for (let i = 0; i < 3; i++) {
+      await click('reading-mode="parallel"')
+      assert.match(await firstVisible(), /^Paragraph 47\./)
+      await click('reading-mode="zh"')
+      assert.equal(await firstVisible(), '译文47')
+      await click('reading-mode="original"')
+      assert.match(await firstVisible(), /^Paragraph 47\./)
+    }
+    // A study mode with controls but no generated body must not save 0%.
+    for (const mode of ['mixed-en-zh', 'mixed-zh-en', 'annotate']) {
+      await click('reading-mode="' + mode + '"')
+      await locate('study-empty').waitFor()
+    }
+    await page.reload()
+    await resume.click()
+    await locate('study-empty').waitFor()
+    await click('study-close')
+    assert.match(await firstVisible(), /^Paragraph 47\./)
+    // Near the end a shorter translation can't put the target at the top.
+    // Keep the anchor until the reader actually scrolls in the new mode.
+    await original.locator('p').nth(114).evaluate(p => p.scrollIntoView())
+    assert.match(await firstVisible(), /^Paragraph 114\./)
+    await click('reading-mode="zh"')
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await click('reading-mode="original"')
+    assert.match(await firstVisible(), /^Paragraph 114\./)
+    await click('reading-mode="zh"')
+    await locate('zh-only').locator('p').nth(58).evaluate(p => p.scrollIntoView())
+    await click('reading-mode="original"')
+    assert.match(await firstVisible(), /^Paragraph 58\./)
     await mark.click()
     assert.equal(await mark.getAttribute('aria-pressed'), 'true')
     assert.equal(await mark.innerText(), lang === 'zh' ? '已读完，点击撤销' : 'Read · Undo')

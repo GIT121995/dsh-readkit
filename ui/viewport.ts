@@ -8,12 +8,13 @@ interface ReadingPosition {
 
 // Find the first visible paragraph in logarithmic time, including bilingual pairs.
 function readingPosition(el: HTMLElement, mode: string) {
+  // Study controls without generated prose are not a new reading position.
+  const blocks = el.querySelector('.rk-prose')?.children
+  if (!blocks?.length) return
   const max = el.scrollHeight - el.clientHeight
   const ratio = max > 4 ? Math.max(0, Math.min(1, el.scrollTop / max)) : 0
   const result: ReadingPosition = { ratio, mode }
   if (ratio === 0 || ratio === 1) return result
-  const blocks = el.querySelector('.rk-prose')?.children
-  if (!blocks?.length) return result
   const top = el.getBoundingClientRect().top
   let low = 0
   let high = blocks.length
@@ -33,36 +34,55 @@ function readingPosition(el: HTMLElement, mode: string) {
   return result
 }
 
-function restoreReadingPosition(el: HTMLElement, saved: SavedPosition | undefined, mode: string) {
+function restoreReadingPosition(el: HTMLElement, saved: SavedPosition | undefined, mode: string, switching: boolean) {
+  const proportional = (saved?.ratio || 0) * Math.max(0, el.scrollHeight - el.clientHeight)
   if (saved?.mode === mode && saved.block !== undefined && Number.isInteger(saved.block) && saved.block >= 0
       && saved.fraction !== undefined && saved.fraction >= 0 && saved.fraction <= 1) {
     const rect = el.querySelector('.rk-prose')?.children[saved.block]?.getBoundingClientRect()
     if (rect && rect.height > 0) {
       const gap = Number.isFinite(saved.gap) ? Math.max(0, Math.min(100, saved.gap ?? 0)) : 0
-      el.scrollTop += rect.top - el.getBoundingClientRect().top + saved.fraction * rect.height - gap
+      const start = el.scrollTop + rect.top - el.getBoundingClientRect().top
+      // A partially scrolled pair can map to just a sliver of a short
+      // translation. Prefer the full paragraph if it fits at the same ratio.
+      if (switching && saved.fraction * rect.height > 1 && start >= proportional
+          && start + rect.height <= proportional + el.clientHeight) {
+        el.scrollTop = proportional
+        return
+      }
+      // Parallel pairs touch. A gap or a rounded-down pixel would leave
+      // the previous pair visible and make it the next saved anchor.
+      const target = start + Math.min(saved.fraction * rect.height, Math.max(0, rect.height - 1))
+      el.scrollTop = mode === 'parallel' ? Math.max(Math.ceil(start), target) : target - gap
       return
     }
   }
-  el.scrollTop = (saved?.ratio || 0) * Math.max(0, el.scrollHeight - el.clientHeight)
+  el.scrollTop = proportional
 }
 
 // Keep one outstanding frame per mounted chapter. Flush before leaving the
 // page or changing mode so a delayed callback cannot update a different view.
 function trackViewport(el: HTMLElement, mode: string, record: (p: ReadingPosition) => void) {
   let frame: number | undefined
+  let restoredTop: number | undefined
+  // A shorter view may clamp the anchor to the end. Don't replace it
+  // with that synthetic scroll position until the reader actually moves.
+  function restored() { restoredTop = el.scrollTop }
   function measure() {
     frame = undefined
-    if (el.clientHeight > 0) record(readingPosition(el, mode))
+    if (restoredTop !== undefined && restoredTop === el.scrollTop) return
+    restoredTop = undefined
+    const position = el.clientHeight > 0 && readingPosition(el, mode)
+    if (position) record(position)
   }
-  function flush() {
-    if (frame === undefined) return
-    window.cancelAnimationFrame(frame)
+  function flush(force = false) {
+    if (frame === undefined && !force) return
+    if (frame !== undefined) window.cancelAnimationFrame(frame)
     measure()
   }
   function queue() {
     if (frame === undefined) frame = window.requestAnimationFrame(measure)
   }
-  return { queue, flush }
+  return { queue, flush, restored }
 }
 
 // Track the active chapter, not the mounted book. Navigation flushes the old
@@ -70,14 +90,33 @@ function trackViewport(el: HTMLElement, mode: string, record: (p: ReadingPositio
 function useReaderViewport(scrollerRef: React.RefObject<HTMLElement>, aliveRef: React.RefObject<boolean>,
   history: PanelHistory, chapterKey: string, no: number, title: string, chapterReady: boolean,
   activeJump: ChapterJump | null, text: string, readingMode: ReadingMode, effectiveMode: ReadingMode,
-  studyResults: ChapterSession | undefined) {
-  const pendingScroll = useRef<number | null>(null)
+  studyResults: ChapterSession | undefined, aligned: boolean, translatedTitle: boolean) {
+  const pendingScroll = useRef(false)
   const appliedChapterRef = useRef<string | null>(null)
   const viewportRef = useRef<ReturnType<typeof trackViewport> | null>(null)
   function capturePosition() {
-    viewportRef.current?.flush()
-    const el = scrollerRef.current
-    pendingScroll.current = el ? Math.max(0, el.scrollTop) : null
+    viewportRef.current?.flush(true)
+    pendingScroll.current = true
+  }
+
+  function restore(el: HTMLElement) {
+    const saved = history.state.positions[no]
+    let target = saved
+    // Positions use DOM child indices. Only the original and translated
+    // views can include a standalone title before the aligned paragraphs.
+    function offset(mode: string | undefined) {
+      if (mode === 'parallel') return 0
+      if (mode === 'zh') return Number(translatedTitle)
+      if (mode === 'original') return Number(/^\s*#[ \t]+[^\r\n]*\r?\n[ \t]*\r?\n/.test(text))
+    }
+    if (aligned && saved?.block !== undefined && saved.mode !== effectiveMode) {
+      const from = offset(saved.mode), to = offset(effectiveMode)
+      if (from !== undefined && to !== undefined && saved.block >= from) {
+        target = { ...saved, mode: effectiveMode, block: saved.block - from + to }
+      }
+    }
+    restoreReadingPosition(el, target, effectiveMode, target !== saved)
+    if (saved) viewportRef.current?.restored()
   }
 
   function handleScroll() {
@@ -130,23 +169,20 @@ function useReaderViewport(scrollerRef: React.RefObject<HTMLElement>, aliveRef: 
       el.scrollTop = ratio * max
       return
     }
-    restoreReadingPosition(el, history.state.positions[no], effectiveMode)
+    restore(el)
   }, [chapterReady, chapterKey, activeJump, text])
 
-  // 切换阅读模式/方向/生成结果时保持阅读位置（保持同一滚动偏移，超出新内容时贴底）。
+  // Reuse the last readable anchor even across several empty study views.
   useLayoutEffect(() => {
-    if (pendingScroll.current === null) return
-    const target = pendingScroll.current
-    pendingScroll.current = null
+    if (!pendingScroll.current) return
+    pendingScroll.current = false
     if (!aliveRef.current) return
     const el = scrollerRef.current
-    if (!el) return
-    const max = Math.max(0, el.scrollHeight - el.clientHeight)
-    el.scrollTop = Math.min(Math.max(0, target), max)
+    if (el && chapterReady) restore(el)
   }, [readingMode, studyResults])
 
   function resetViewport() {
-    pendingScroll.current = null
+    pendingScroll.current = false
     appliedChapterRef.current = null
   }
   return { capturePosition, handleScroll, resetViewport }
