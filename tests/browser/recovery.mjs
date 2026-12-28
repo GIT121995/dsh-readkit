@@ -67,7 +67,9 @@ try {
   // Keep the idle timer busy, then lose the renderer without a pagehide.
   const crash = async target => {
     const session = await context.newCDPSession(target)
-    const crashed = target.waitForEvent('crash')
+    // WSL crash collection can delay Chromium's notification beyond 10 s.
+    // Keep the normal timeout for every subsequent recovery assertion.
+    const crashed = target.waitForEvent('crash', { timeout: 60_000 })
     void session.send('Page.crash').catch(() => {})
     await crashed
     await target.close()
