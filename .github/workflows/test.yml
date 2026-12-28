@@ -36,3 +36,4 @@ jobs:
       - run: node tests/browser/node_modules/playwright/cli.js install --with-deps chromium --only-shell
       - run: node tests/browser/reading.mjs
       - run: node tests/browser/reading.mjs --probe
+      - run: node tests/browser/recovery.mjs

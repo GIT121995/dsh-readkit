@@ -57,9 +57,14 @@ node tests/browser/node_modules/playwright/cli.js install chromium --only-shell
 node tests/browser/reading.mjs
 node tests/browser/reading.mjs --probe
 node tests/browser/reading.mjs --perf
+node tests/browser/recovery.mjs
 ```
 
 第一条浏览器测试验证功能。第二条验证滚动合并与取消。第三条用 380 × 740 窄栏，在中英文界面各打开同一 270 段、59,018 个 UTF-16 代码单元的合成章节。每种语言预热 1 次再测 20 次。计时从点击章节到首段存在并读取布局高度。使用模拟接口和 React 开发版，不能代替真实 DSH 冷启动、屏幕绘制和滚动流畅度验证。
+
+第四条使用临时书库和真实的进度、复述存储模块。通过 Chromium 的 `Page.crash` 中断持续滚动，清空缓存后核对最近一次落盘位置。另测写入失败后重开、双窗口过期写入、13 版复述与草稿冲突。仅模拟渲染进程崩溃，未模拟物理断电。
+
+滚动停止 250 毫秒后保存，连续滚动时另设 1.5 秒定时器。离开阅读器或切章仍立即提交。定时器可能因后台节流延迟，崩溃时尚未保存的末段滚动可能丢失。浏览器待写进度只在书库版本匹配时恢复。遇到冲突后须刷新，旧窗口停止提交。
 
 ## 4. 回归怎么判
 

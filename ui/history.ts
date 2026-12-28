@@ -36,11 +36,15 @@ class ReadingHistories extends Map<string, PanelHistory> {
 
 function readingHistory(book: ShelfBook, onWarning: (key: ReadingWarning) => void, histories: { lastWrite: number }) {
   const key = 'readkit.reading.v1.' + (book.readingKey || encodeURIComponent(book.id))
-  let saved: ShelfBook['reading']
-  try {
-    const raw: unknown = JSON.parse(readStorage(key))
-    if (panelRecord(raw)) saved = raw
-  } catch { /* first visit */ }
+  function readCache() {
+    const value = readStorage(key)
+    if (!value) return
+    try {
+      const raw: unknown = JSON.parse(value)
+      if (panelRecord(raw)) return raw
+    } catch { /* ignore damaged cache */ }
+  }
+  let saved: ShelfBook['reading'] = readCache()
   const durable = Boolean(book.readingKey && book.reading !== undefined)
   let base = typeof book.reading?.updated === 'number' ? book.reading.updated : 0
   // An unsent cache is relevant only to the same on-disk revision.
@@ -67,9 +71,16 @@ function readingHistory(book: ShelfBook, onWarning: (key: ReadingWarning) => voi
     histories.lastWrite = Math.max(histories.lastWrite, state.updated)
   }
   let timer: number | undefined, pending: ReadingSnapshot | null = null
+  let checkpoint: number | undefined
   let running = false, forgotten = false, conflict = false
   let previous = ''
   function cache(snapshot: ReadingSnapshot) {
+    // A stale tab can reach this point before the host returns its 409.
+    // Keep the other tab's unsent position if it has a newer disk revision.
+    if (durable) {
+      const revision = readCache()?.pending
+      if (typeof revision === 'number' && Number.isSafeInteger(revision) && revision > base) return
+    }
     writeStorage(key, JSON.stringify(durable ? { ...snapshot, pending: base } : snapshot))
   }
   async function persist() {
@@ -106,7 +117,9 @@ function readingHistory(book: ShelfBook, onWarning: (key: ReadingWarning) => voi
   }
   function flush() {
     clearTimeout(timer)
-    if (forgotten || !state.last) return
+    clearTimeout(checkpoint)
+    checkpoint = undefined
+    if (forgotten || conflict || !state.last) return
     const snapshot: ReadingSnapshot = { ...state, completed: [...completed] }
     if (JSON.stringify(snapshot) === previous) return
     state.updated = Math.max(Date.now(), histories.lastWrite + 1, state.updated + 1, base + 1)
@@ -131,10 +144,13 @@ function readingHistory(book: ShelfBook, onWarning: (key: ReadingWarning) => voi
     if (position) positions[no] = position
     clearTimeout(timer)
     timer = setTimeout(flush, 250)
+    // Continuous scrolling can indefinitely postpone the idle save.
+    checkpoint ??= setTimeout(flush, 1500)
   }
   function forget() {
     forgotten = true
     clearTimeout(timer)
+    clearTimeout(checkpoint)
     try { window.localStorage.removeItem(key) } catch { /* storage disabled */ }
   }
   return { state, record, flush, forget, retellDrafts: undefined as Map<string, string> | undefined,
