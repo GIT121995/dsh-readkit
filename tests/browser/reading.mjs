@@ -254,9 +254,17 @@ try {
       assert.ok(Math.abs(fraction - .35) < .04, 'paragraph ' + i + ' moved to fraction ' + fraction)
     }
     await align(31)
+    const savedProgress = () => page.evaluate(() => Object.keys(localStorage)
+      .filter(k => k.startsWith('readkit.reading.')).map(k => JSON.parse(localStorage[k]))
+      .find(s => s.last === 2))
+    await page.waitForFunction(() => Object.keys(localStorage).some(k =>
+      k.startsWith('readkit.reading.') && JSON.parse(localStorage[k]).positions[2]?.block === 31))
+    const settled = await savedProgress()
     await click('immersive')
     await page.setViewportSize({ width: 1152, height: 800 })
     await checkAnchor(31)
+    await page.waitForTimeout(400) // Allow a redundant debounced save to surface.
+    assert.deepEqual(await savedProgress(), settled, 'immersive reflow rewrote settled progress')
     await click('retell')
     await sheet.locator('summary').nth(1).waitFor()
     assert.equal(await input.inputValue(), versions[1].text)

@@ -63,7 +63,7 @@ function restoreReadingPosition(el: HTMLElement, saved: SavedPosition | undefine
 // page or changing mode so a delayed callback cannot update a different view.
 function trackViewport(el: HTMLElement, mode: string, record: (p: ReadingPosition) => void) {
   let frame: number | undefined
-  let restoredTop: number | undefined
+  let knownTop: number | undefined
   let anchor: ReadingPosition | undefined
   let width = el.clientWidth
   // DSH can resize the sidebar after the immersive state has changed.
@@ -73,22 +73,24 @@ function trackViewport(el: HTMLElement, mode: string, record: (p: ReadingPositio
     width = el.clientWidth
     if (!anchor) return
     restoreReadingPosition(el, anchor, mode, false)
-    restoredTop = el.scrollTop
+    knownTop = el.scrollTop
   })
   resize?.observe(el)
   // A shorter view may clamp the anchor to the end. Don't replace it
   // with that synthetic scroll position until the reader actually moves.
   function restored() {
-    restoredTop = el.scrollTop
+    knownTop = el.scrollTop
     anchor = readingPosition(el, mode)
   }
   function measure() {
     frame = undefined
     if (resize && width !== el.clientWidth) return
-    if (restoredTop !== undefined && restoredTop === el.scrollTop) return
-    restoredTop = undefined
+    // A forced flush before reflow may precede the scroll event or follow
+    // its frame. Only the former needs a new progress revision.
+    if (knownTop === el.scrollTop) return
     const position = el.clientHeight > 0 && readingPosition(el, mode)
     if (position) {
+      knownTop = el.scrollTop
       anchor = position
       record(position)
     }
