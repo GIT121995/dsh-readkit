@@ -24,6 +24,9 @@ jobs:
       - run: npm run check
       - run: npm run size
       - run: npm test
+        env:
+          # On Windows, cmd can resolve the local python.js before python.exe.
+          PATHEXT: '.COM;.EXE;.BAT;.CMD'
   reading:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
