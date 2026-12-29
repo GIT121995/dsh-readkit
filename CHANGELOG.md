@@ -1,16 +1,10 @@
 # Changelog
 
-## 0.7.1 · Reader fixes after rc.1 · Unreleased
+## v0.7.1 · Reading position and recovery
 
 - **Immersive reading.** The reader keeps the top paragraph and the position within it when the sidebar expands or contracts, including when you leave with Escape. Longer and shorter lines can put a different word at the top.
+- **Reading progress.** Switching immersive mode no longer saves the same position twice. If you scroll and switch immediately, the reader still captures the latest position.
 - **Chapter headings.** In the original view, a standalone Markdown title can replace a generated part number. The chapter heading appears once, and section headings are styled separately. Search and bookmarks still use the original text.
-
-- **沉浸阅读**　进入沉浸、点击退出或按 Esc 返回侧栏时，按段落和段内进度恢复。换行变化后，首行文字可能略有不同。
-- **章节标题**　原文阅读页优先用独立的 Markdown 一级标题替代自动生成的部分编号，去掉重复标题，分开排版小标题和正文。搜索与书签仍使用原文位置。
-
-## 0.7.1-rc.1 · Reading position and recovery · Unreleased
-
-This local release candidate updates the reader without changing the library format, DSH integration or runtime dependencies. It has not been published to npm or GitHub.
 
 - **Local search.** Rapid, equal-size chapter edits could leave old results on Linux when both writes shared a timestamp. Search now rereads recently changed files.
 - **Continue reading.** Reopening the panel after a clock correction keeps the most recently read book first.
@@ -20,11 +14,13 @@ This local release candidate updates the reader without changing the library for
 
 ### Upgrade and rollback
 
-Finish imports and generation, close DSH and stop other writers. Back up the external library and verify a restore in a separate directory before testing. To roll back, save the candidate library separately, reinstall 0.7.0 and restore its pre-upgrade snapshot into a new directory. Later edits remain in the separate backup. No automatic merge is performed.
+Finish imports and generation, close DSH and stop other writers. Back up the external library and verify a restore in a separate directory before upgrading. To roll back, save the updated library separately, reinstall 0.7.0 and restore its pre-upgrade snapshot into a new directory. Later edits remain in the separate backup. No automatic merge is performed.
 
-### 中文更新说明 · 本地候选版，尚未发布
+### 阅读进度与恢复
 
-本版沿用现有书库格式、DSH 接口及运行时依赖。适用于从 0.7.0 升级验证。
+- **沉浸阅读**　进入沉浸、点击退出或按 Esc 返回侧栏时，按段落和段内进度恢复。换行变化后，首行文字可能略有不同。
+- **进度保存**　当前位置已保存时，切换沉浸模式不再重复写入。滚动后立即切换，仍会保留最新位置。
+- **章节标题**　原文阅读页优先用独立的 Markdown 一级标题替代自动生成的部分编号，去掉重复标题，分开排版小标题和正文。搜索与书签仍使用原文位置。
 
 - **本地搜索**　修复 Linux 上连续等长改写章节时，两次写入时间戳相同导致仍搜到旧内容的问题。
 - **继续阅读**　刷新面板后即使系统时间回拨，最近阅读仍指向最后打开的书。
@@ -32,9 +28,7 @@ Finish imports and generation, close DSH and stop other writers. Back up the ext
 - **意外退出**　连续滚动时约每 1.5 秒保存一次，停滚后仍在约 250 毫秒时保存。后台节流或突然退出仍可能丢失最后一次保存后的滚动。
 - **多窗口冲突**　旧窗口会保留基于较新书库版本的待写进度，冲突后停止提交。刷新旧窗口前请先复制未保存的草稿。不同窗口的离线更改不会自动合并。
 
-升级前先结束导入和生成，关闭 DSH 和其他写入程序，备份外部书库并在新目录验证恢复。回退时单独备份候选版期间的记录，装回 0.7.0，再将升级前的快照恢复到另一目录。新版期间的修改保留在独立备份里。
-
-[候选版验收与发布清单](docs/release-0.7.1-rc.1.zh.md) · [English guide](README.md) · [中文安装与恢复指南](README.zh.md)
+升级前先结束导入和生成，关闭 DSH 和其他写入程序，备份外部书库并在新目录验证恢复。回退时单独备份新版使用期间的记录，装回 0.7.0，再将升级前的快照恢复到另一目录。新版期间的修改保留在独立备份里。
 
 ## v0.7.0 · Retelling and progressive PDF import
 
