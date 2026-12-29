@@ -147,7 +147,7 @@ engine.cmd_copy_library(Namespace(cmd=mode, source=source, destination=dest))
 
         def concurrent(source, dest, *args, **kwargs):
             result = copy(source, dest, *args, **kwargs)
-            if source == self.backup / "library":
+            if source == self.backup.resolve() / "library":
                 self.restored.mkdir()
                 (self.restored / "note").write_bytes(b"other writer")
             return result
